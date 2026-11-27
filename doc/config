@@ -1,0 +1,19 @@
+hints = true
+
+[browser]
+# options: filter search
+search_mode = filter
+
+show_added = false
+show_ignored = false
+show_dotfiles = true
+
+[sync]
+# should sync skip byte-by-byte reading of files whose time and size match on both sides.
+trust_mtime = false
+# if we find byte-by-byte same files with different times, which time we trust.
+# options: repo, local, none
+mtime_from = repo
+
+[ignore]
+# *.log

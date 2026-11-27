@@ -1,0 +1,172 @@
+package ui
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+
+	"yurt/internal/config"
+	"yurt/internal/paths"
+	"yurt/internal/state"
+	"yurt/internal/term"
+)
+
+// menuView is the main page: the menu on the left, a preview of the
+// selected item on the right.
+type menuView struct{ c cursor }
+
+type menuItem struct {
+	label string
+	do    func(a *App)
+	prev  func(a *App, rows int) []term.Line // right pane, nil for none
+}
+
+func (v *menuView) items(a *App) []menuItem {
+	mode, modeText := "System mode", []string{"Files outside your home.", "Asks for sudo."}
+	if a.st.System {
+		mode, modeText = "User mode", []string{"Files in your home."}
+	}
+	return []menuItem{
+		{label: "Status", do: func(a *App) { a.push(&homeView{}) }, prev: statusPreview},
+		{label: "Tracked", do: func(a *App) { a.push(trackedView(a)) }, prev: func(a *App, rows int) []term.Line {
+			b := &browserView{showAdded: true, only: onlySet(a.trackedPaths(), a.startDir())}
+			return b.dirPreview(a, a.managed(), a.startDir(), rows)
+		}},
+		{label: "Sync", do: (*App).sync, prev: syncPreview},
+		{label: "Add files", do: func(a *App) { a.push(newBrowser(a, a.startDir())) }, prev: func(a *App, rows int) []term.Line {
+			return (&browserView{}).defaults(a).dirPreview(a, a.managed(), a.startDir(), rows)
+		}},
+		{label: "Encryption", do: func(a *App) { a.push(&encView{}) }, prev: func(a *App, rows int) []term.Line { return encInfo(a) }},
+		{label: "Edit config", do: (*App).editConfig, prev: func(a *App, rows int) []term.Line {
+			if _, err := os.Stat(a.cfgPath); err != nil {
+				return []term.Line{term.Text(" no config yet", sDim)}
+			}
+			return filePreview(a.cfgPath, rows)
+		}},
+		{label: mode, do: (*App).enterSystem, prev: func(a *App, rows int) []term.Line { return textLines(modeText) }},
+		{label: "Quit", do: func(a *App) { a.quit = true }},
+	}
+}
+
+// textLines turns plain strings into dim lines.
+func textLines(ss []string) []term.Line {
+	var out []term.Line
+	for _, s := range ss {
+		out = append(out, term.Text(" "+s, sDim))
+	}
+	return out
+}
+
+// statusPreview is the counts of the status page.
+func statusPreview(a *App, rows int) []term.Line {
+	rs := (&homeView{}).rowsFor(a)
+	if len(rs) == 0 {
+		return []term.Line{term.Text(" nothing added yet", sDim)}
+	}
+	var out []term.Line
+	for _, r := range rs {
+		out = append(out, term.Text(fmt.Sprintf(" %5d  %s", r.n, r.label), r.st))
+	}
+	return out
+}
+
+// syncPreview lists what a sync would go through.
+func syncPreview(a *App, rows int) []term.Line {
+	var out []term.Line
+	for _, e := range a.entries {
+		switch e.Status {
+		case state.LocalNewer, state.RepoNewer, state.Differ, state.Missing:
+			label, st := statusLabel(e.Status)
+			out = append(out, term.Line{{Text: fmt.Sprintf(" %-12s", label), St: st}, {Text: a.st.M.Short(e.Local), St: term.Plain}})
+		}
+	}
+	if len(out) == 0 {
+		return []term.Line{term.Text(" nothing to sync", sDim)}
+	}
+	return out
+}
+
+func (v *menuView) Draw(a *App, w, h int) []term.Line {
+	items := v.items(a)
+	rows := paneRows(h)
+	var lines []term.Line
+	for _, it := range items {
+		lines = append(lines, term.Text(" "+it.label, term.Plain))
+	}
+	left := v.c.rows(fitAll(lines, leftWidth(w)), rows)
+	right := []term.Line{}
+	if it := items[v.c.sel]; it.prev != nil {
+		right = it.prev(a, rows)
+	}
+	return frame(a, w, h, "yurt", left, right)
+}
+
+func (v *menuView) Hints(a *App) []string {
+	return []string{"j/k: move", "l: open", "q: quit"}
+}
+
+func (v *menuView) Key(a *App, k string) {
+	items := v.items(a)
+	if v.c.move(k, len(items), page(a)) {
+		return
+	}
+	switch k {
+	case "enter", "l", "right":
+		if v.c.sel < len(items) {
+			items[v.c.sel].do(a)
+		}
+	}
+}
+
+// editConfig opens the config in $EDITOR. make install writes the
+// default one.
+func (a *App) editConfig() {
+	if err := os.MkdirAll(filepath.Dir(a.cfgPath), 0o700); err != nil {
+		a.fail(err)
+		return
+	}
+	args := strings.Fields(os.Getenv("EDITOR"))
+	if len(args) == 0 {
+		args = []string{"vi"}
+	}
+	cmd := exec.Command(args[0], append(args[1:], a.cfgPath)...)
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
+	if err := a.t.Suspend(cmd.Run); err != nil {
+		a.fail(errors.New("editor failed"))
+		return
+	}
+	a.rescan()
+	if !a.msgErr {
+		a.say("config saved")
+	}
+}
+
+// ignorePattern is the config pattern for one local path.
+func (a *App) ignorePattern(p string, dir bool) string {
+	pat := p
+	if rel, ok := paths.Under(a.st.M.Home, p); ok {
+		pat = "~/" + rel
+	}
+	if dir {
+		pat += "/"
+	}
+	return pat
+}
+
+// toggleIgnore adds each path to the ignore list, or takes it out if it
+// is already there.
+func (a *App) toggleIgnore(ps []string) {
+	for _, p := range ps {
+		fi, err := os.Stat(p)
+		pat := a.ignorePattern(p, err == nil && fi.IsDir())
+		if err := config.SetIgnore(a.cfgPath, pat, !a.conf().HasIgnore(pat)); err != nil {
+			a.fail(err)
+			return
+		}
+	}
+	a.rescan()
+	a.say("ignore list updated")
+}

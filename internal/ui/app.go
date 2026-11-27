@@ -1,0 +1,293 @@
+// Package ui is the yurt TUI.
+package ui
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+
+	"yurt/internal/config"
+	"yurt/internal/crypt"
+	"yurt/internal/fsx"
+	"yurt/internal/paths"
+	"yurt/internal/state"
+	"yurt/internal/term"
+)
+
+// Colors (256-color palette).
+const (
+	cGreen   = 77
+	cRed     = 203
+	cYellow  = 221
+	cBlue    = 75
+	cMagenta = 170
+	cScary   = 52 // system mode background
+)
+
+var (
+	sBold    = term.Style{FG: -1, BG: -1, Bold: true}
+	sDim     = term.Style{FG: -1, BG: -1, Dim: true}
+	sGreen   = term.Style{FG: cGreen, BG: -1, Bold: true}
+	sRed     = term.Style{FG: cRed, BG: -1, Bold: true}
+	sYellow  = term.Style{FG: cYellow, BG: -1}
+	sBlue    = term.Style{FG: cBlue, BG: -1, Bold: true}
+	sMagenta = term.Style{FG: cMagenta, BG: -1}
+	sEnc     = term.Style{FG: cMagenta, BG: -1, Bold: true} // tracked, encrypted
+	sChanged = term.Style{FG: cYellow, BG: -1, Bold: true}  // tracked, changed
+)
+
+// View is one screen.
+type View interface {
+	Draw(a *App, w, h int) []term.Line
+	Key(a *App, k string)
+}
+
+// App is the running program.
+type App struct {
+	t       *term.Term
+	st      *state.Store
+	cfg     config.Config
+	keyPath string
+	cfgPath string
+	entries []state.Entry
+	cands   []string
+	views   []View
+	msg     string
+	msgErr  bool
+	quit    bool
+	bg      int
+	gen     int // bumped on every rescan, so views know to refresh
+	byPath  map[string]state.Entry
+}
+
+// Run starts the TUI.
+func Run() error {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return err
+	}
+	cfgDir := os.Getenv("XDG_CONFIG_HOME")
+	if cfgDir == "" {
+		cfgDir = filepath.Join(home, ".config")
+	}
+	cfgDir = filepath.Join(cfgDir, "yurt")
+	cfg, err := config.Load(filepath.Join(cfgDir, "config"))
+	if err != nil {
+		return err // before the TUI starts, so it prints plainly
+	}
+
+	a := &App{cfg: cfg, cfgPath: filepath.Join(cfgDir, "config"), keyPath: filepath.Join(cfgDir, "key.age"), bg: -1}
+	a.st = &state.Store{
+		M:      paths.Mapper{Home: home, Repo: filepath.Join(home, ".local", "share", "yurt")},
+		L:      &fsx.Local{Auth: a.sudoAuth},
+		Ignore: paths.NewIgnore(cfg.Ignore),
+	}
+
+	a.t, err = term.Open()
+	if err != nil {
+		return err
+	}
+	defer a.t.Close()
+
+	a.views = []View{&menuView{}}
+	a.rescan()
+	for !a.quit && len(a.views) > 0 {
+		hints := a.conf().Hints // before the bottom line, so a bad file shows
+		h := a.t.H - 1
+		if l, ok := a.top().(lister); ok {
+			l.cur().n = 0 // set again by the draw, if it shows a list
+		}
+		lines := a.top().Draw(a, a.t.W, h)
+		if len(lines) > h {
+			lines = lines[:h]
+		}
+		for len(lines) < h {
+			lines = append(lines, nil)
+		}
+		if km, ok := a.top().(keyMenu); ok {
+			if p, pairs := km.KeyMenu(); p != "" {
+				overlayKeys(lines, pairs, a.t.W)
+			}
+		}
+		st := sDim
+		if a.msgErr {
+			st = sRed
+		}
+		bottom := term.Text(a.msg, st)
+		if hv, ok := a.top().(hinter); ok && a.msg == "" && hints {
+			bottom = hintLine(hv.Hints(a))
+		}
+		lines = append(lines, spread(bottom, status(a.top()), a.t.W))
+		a.t.Draw(lines, a.bg)
+
+		k := a.t.Next()
+		if k == "" {
+			continue
+		}
+		if k == "focus-in" || k == "focus-out" {
+			unfocused = k == "focus-out"
+			// Back in the window: pick up changes made elsewhere. Not in
+			// system mode, where it could ask for a password.
+			if k == "focus-in" && !a.st.System {
+				a.rescan()
+			}
+			continue
+		}
+		a.msg, a.msgErr = "", false
+		if k == "ctrl-c" {
+			break
+		}
+		if t, ok := a.top().(typer); k == "q" && !(ok && t.Typing()) {
+			break
+		}
+		a.top().Key(a, k)
+	}
+	return nil
+}
+
+func (a *App) top() View   { return a.views[len(a.views)-1] }
+func (a *App) push(v View) { a.views = append(a.views, v) }
+func (a *App) pop() {
+	if len(a.views) > 1 {
+		a.views = a.views[:len(a.views)-1]
+	}
+}
+
+func (a *App) say(f string, args ...any) { a.msg, a.msgErr = fmt.Sprintf(f, args...), false }
+func (a *App) fail(err error)            { a.msg, a.msgErr = err.Error(), true }
+
+// typer is a view that may be taking text, where q is just a letter.
+type typer interface{ Typing() bool }
+
+func (v *inputView) Typing() bool { return true }
+
+// conf reads the config from disk every time, so a change from sync or
+// the editor counts at once. A bad file keeps the last good one.
+func (a *App) conf() config.Config {
+	c, err := config.Load(a.cfgPath)
+	if err != nil {
+		a.fail(err)
+		return a.cfg
+	}
+	a.cfg = c
+	a.st.Ignore = paths.NewIgnore(c.Ignore)
+	a.st.MtimeFrom = c.MtimeFrom
+	return c
+}
+
+// rescan checks files quickly: only those whose size or time changed
+// are read.
+func (a *App) rescan() { a.scan(false) }
+
+// scan reads the state again. full reads every file.
+func (a *App) scan(full bool) {
+	a.conf()
+	a.gen++
+	e, err := a.st.Scan(full)
+	a.entries = e
+	a.byPath = map[string]state.Entry{}
+	for _, x := range e {
+		a.byPath[x.Local] = x
+	}
+	a.cands = a.st.Candidates(e)
+	if err != nil {
+		a.fail(err)
+	}
+}
+
+// managed is every tracked file by local path, made once per scan.
+func (a *App) managed() map[string]state.Entry { return a.byPath }
+
+func (a *App) setSystem() {
+	a.st.System = true
+	a.st.L.System = true
+	a.bg = cScary
+}
+
+func (a *App) sudoAuth() error {
+	return a.t.Suspend(func() error {
+		cmd := exec.Command("sudo", "-v")
+		cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
+		return cmd.Run()
+	})
+}
+
+// enterSystem switches to system mode. Only called on a key press.
+func (a *App) enterSystem() {
+	if a.st.System {
+		a.st.System, a.st.L.System, a.bg = false, false, -1
+		a.rescan()
+		a.say("user mode")
+		return
+	}
+	if err := a.sudoAuth(); err != nil {
+		a.fail(errors.New("sudo failed"))
+		return
+	}
+	a.setSystem()
+	a.rescan()
+	a.say("system mode")
+}
+
+// unlock loads the age key, or offers to make one, then runs then.
+func (a *App) unlock(then func()) {
+	if a.st.Key != nil {
+		then()
+		return
+	}
+	if !crypt.Exists(a.keyPath) {
+		a.push(&confirmView{
+			lines: []string{"No age key.", "Make one? [y/n]"},
+			keys: map[string]func(){
+				"y": func() { a.pop(); a.newKey(then) },
+			},
+		})
+		return
+	}
+	a.push(&inputView{label: "Passphrase", hidden: true, done: func(p string) {
+		a.pop()
+		k, err := crypt.Load(a.keyPath, p)
+		if err != nil {
+			a.fail(err)
+			return
+		}
+		a.st.Key = k
+		a.rescan()
+		then()
+	}})
+}
+
+func (a *App) newKey(then func()) {
+	a.askNew(func(p string) {
+		k, err := crypt.Generate(a.keyPath, p)
+		if err != nil {
+			a.fail(err)
+			return
+		}
+		a.st.Key = k
+		a.rescan()
+		a.say("key made")
+		then()
+	})
+}
+
+// askNew asks for a new passphrase twice, then runs done with it.
+func (a *App) askNew(done func(p string)) {
+	a.push(&inputView{label: "New passphrase", hidden: true, done: func(p1 string) {
+		a.pop()
+		if p1 == "" {
+			a.fail(errors.New("empty passphrase"))
+			return
+		}
+		a.push(&inputView{label: "Repeat", hidden: true, done: func(p2 string) {
+			a.pop()
+			if p1 != p2 {
+				a.fail(errors.New("passphrases differ"))
+				return
+			}
+			done(p1)
+		}})
+	}})
+}

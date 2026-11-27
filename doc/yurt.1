@@ -1,0 +1,396 @@
+.TH YURT 1 2026-11-25 yurt "User Commands"
+.SH NAME
+yurt \- sync dotfiles and system files with a repo
+.SH SYNOPSIS
+.B yurt
+.SH DESCRIPTION
+.B yurt
+keeps local files and a repo in sync, both ways.
+It is a TUI and takes no arguments.
+Every screen is a list on the left and a preview of the selected
+item on the right.
+.B l
+goes into the item,
+.B h
+or
+.B esc
+goes back.
+Key hints on the bottom line are on unless
+.B hints = false
+is set.
+Changes made outside yurt show when its window gets focus back
+(not in system mode).
+.PP
+Screens:
+.TP
+.B Menu
+The main page: status, tracked, sync, add files, encryption, edit config,
+system or user mode, quit.
+The right side previews each one.
+.TP
+.B Status
+Counts of files by state; on the right, the folders holding that
+state's files.
+.TP
+.B Tracked
+The browser, showing only tracked files and their folders.
+.B d
+removes from the repo,
+.B l
+shows the diff.
+.TP
+.B List
+Files in one state; the diff or the file on the right.
+.TP
+.B Encryption
+Every encrypted file on the left; key file, locked or unlocked,
+and the repo path on the right.
+.TP
+.B Browser
+Your files on the left, a preview on the right.
+.TP
+.B Review
+One change at a time, with a word diff.
+.SH KEYS
+.SS Everywhere
+.TP
+.BR j " " k
+Down, up.
+.TP
+.BR g " " G
+Top, bottom.
+.TP
+.BR ctrl\-d " " ctrl\-u
+Half page down, up.
+.TP
+.BR h " " esc
+Back.
+.TP
+.BR q " " ctrl\-c
+Quit now.
+.SS Status
+.TP
+.BR l " " enter
+Open the list.
+.TP
+.B s
+Sync, asking for each change.
+.TP
+.B b
+Browser.
+.TP
+.B E
+Encryption screen.
+.TP
+.B R
+Switch between user and system mode. Entering system mode asks for sudo.
+.SS List and browser
+.TP
+.B h
+Back, or parent folder.
+In the browser, back to the menu from the folder it opened in.
+.TP
+.BR l " " enter
+Open folder, or show the diff.
+.TP
+.B space
+Select or unselect, then move down (browser).
+Selection stays when you change folders.
+.TP
+.B u
+Unselect all (browser).
+.TP
+.B i
+Ignore, or unignore if already ignored.
+Writes a line under
+.B [ignore]
+in the config: home paths as
+.BR \(ti/path ,
+folders with a trailing
+.BR / .
+Works on the selection too.
+Ignored items disappear from the browser.
+.TP
+.B /
+Filter the list to names with the typed text, any case (browser).
+With
+.B search_mode = search
+it jumps to the first match instead;
+.BR n " " N
+go to the next and previous match.
+.B enter
+ends typing,
+.B esc
+clears it.
+Changing folders clears it too.
+.TP
+.B z
+Show the keys that can follow (browser).
+.TP
+.B za
+Show or hide files already added (browser).
+Hidden at start, unless
+.BR "show_added = true" .
+.TP
+.B zi
+Show or hide ignored items (browser); shown ones are dim.
+Hidden at start, unless
+.BR "show_ignored = true" .
+.TP
+.B zh
+Show or hide dotfiles (browser).
+Shown at start, unless
+.BR "show_dotfiles = false" .
+.TP
+.B a
+Add file or folder. With a selection: add all selected.
+.TP
+.B e
+Add encrypted. Works on the selection too.
+.TP
+.B d
+Remove from repo. The local file stays. Works on the selection too.
+.TP
+.B \(ti
+Home (browser).
+.TP
+.B R
+System mode (browser).
+.TP
+.B esc
+Back to the menu (browser).
+.SS Review
+.TP
+.B y
+Newer side wins. Same time: local wins.
+Does nothing on a missing file.
+.TP
+.B l
+Keep local.
+.TP
+.B r
+Keep repo. Missing file: restore it.
+.TP
+.B R
+Missing file: restore it and every other missing file
+(a new machine).
+.TP
+.B d
+Missing file: delete it from the repo.
+.TP
+.B e
+Edit both in
+.BR $EDITOR .
+Your local copy wins.
+With vim or nvim this opens a diff.
+.TP
+.B n
+Skip.
+.TP
+.BR h " " esc
+Stop.
+.SH STATES
+.TP
+.B same
+Both sides match.
+.TP
+.B local newer
+Differ, local changed last.
+.TP
+.B repo newer
+Differ, repo changed last.
+.TP
+.B differ
+Differ, same time. Sync takes local.
+.TP
+.B missing
+Gone locally. Sync deletes it from the repo.
+.TP
+.B locked
+Encrypted, key not unlocked yet.
+.TP
+.B broken
+Can't be read.
+.TP
+.B could be added
+New files next to ones you manage.
+Opens in the browser, showing only those files and their folders.
+.SH COLORS
+.TP
+.B Diff
+Green is local, red is repo.
+.TP
+.B Browser
+Green added, yellow changed, magenta encrypted, blue folder,
+dim ignored (only shown after
+.BR zi ).
+.TP
+.B Background
+Dark red means system mode.
+.SH REPO NAMES
+A leading dot becomes a
+.B .dot
+postfix.
+Encrypted files get
+.BR .age .
+System files live under
+.BR root/ .
+.PP
+.nf
+.RS
+~/.bashrc              bashrc.dot
+~/.ssh/id (encrypted)  ssh.dot/id.age
+/etc/pacman.conf       root/etc/pacman.conf
+.RE
+.fi
+.PP
+Files whose real name ends in
+.B .dot
+or
+.B .age
+can't be added.
+.SH CONFIG
+.I ~/.config/yurt/config
+holds
+.B key = value
+lines.
+.B #
+at the start of a line is a comment.
+Values may be quoted:
+.B hints = \(dqtrue\(dq
+and
+.B hints = true
+are the same.
+A bad config stops yurt before it starts.
+.TP
+.BI hints " = true"
+.B false
+hides the key hints on the bottom line.
+.PP
+Under
+.BR [browser] :
+.TP
+.BI search_mode " = filter"
+What
+.B /
+does:
+.B filter
+or
+.BR search .
+.TP
+.BI show_added " = false"
+Show files already added at start
+.RB ( za
+toggles).
+.TP
+.BI show_ignored " = false"
+Show ignored items, dim, at start
+.RB ( zi
+toggles).
+.TP
+.BI show_dotfiles " = true"
+Show dotfiles at start
+.RB ( zh
+toggles).
+.PP
+Under
+.BR [sync] :
+.TP
+.BI trust_mtime " = false"
+Sync reads every file first.
+.B true
+trusts the quick check: a file with the same time on both sides
+(and the same size, if not encrypted) counts as same.
+.TP
+.BI mtime_from " = repo"
+When both sides match but their times differ, copy the time from
+.B repo
+to the local file, or from
+.B local
+to the repo copy.
+Then the quick check skips the file next time.
+.B none
+leaves both times; the file is then read on every check.
+.PP
+Patterns to ignore go last, one per line, under
+.BR [ignore] :
+.PP
+.nf
+.RS
+[ignore]
+*.log
+\(ti/.config/app/cache/
+.RE
+.fi
+.SS Ignore patterns
+.TP
+.B name
+That name anywhere.
+.TP
+.BR .config/x " or " \(ti/.config/x
+That path in home.
+.TP
+.B /etc/x
+That system path.
+.TP
+.B dir/
+Folders only.
+.TP
+.B **
+Any number of folders.
+.TP
+.B !pattern
+An exception: never ignored, nor anything inside it.
+Folders on the way to it stay visible in the browser.
+Line order does not matter.
+.SH ENCRYPTION SCREEN
+.TP
+.B m
+Make a key (when there is none).
+.TP
+.B u
+Unlock.
+.TP
+.B L
+Lock again.
+.TP
+.B p
+Change the passphrase. Same key, so encrypted files stay readable.
+.TP
+.B D
+Delete the key. Encrypted files can never be opened again.
+.TP
+.BR l " " enter
+Diff of the selected encrypted file.
+.SH ENCRYPTION
+age, post-quantum only (ML-KEM-768 + X25519).
+The key lives in
+.IR key.age ,
+locked with your passphrase.
+No key yet? yurt offers to make one.
+The passphrase is asked once per run, only when needed.
+.SH SYSTEM MODE
+Each mode shows only its own files: user mode your home, system mode
+everything outside it.
+The browser opens at
+.I /
+in system mode.
+.PP
+Press
+.BR R .
+Root is used, through sudo, only for files you can't touch yourself.
+yurt refuses to run as root.
+.SH FILES
+.TP
+.I ~/.local/share/yurt/
+The repo.
+.TP
+.I ~/.config/yurt/config
+Settings.
+.B make install
+writes the default here, or
+.I config.new
+next to an existing one.
+.TP
+.I ~/.config/yurt/key.age
+The age key.

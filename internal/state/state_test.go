@@ -1,0 +1,249 @@
+package state
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"yurt/internal/crypt"
+	"yurt/internal/fsx"
+	"yurt/internal/paths"
+)
+
+func setup(t *testing.T) (*Store, string) {
+	home := t.TempDir()
+	s := &Store{
+		M: paths.Mapper{Home: home, Repo: filepath.Join(home, ".local/share/yurt")},
+		L: &fsx.Local{},
+	}
+	return s, home
+}
+
+func write(t *testing.T, p, s string, mt time.Time) {
+	os.MkdirAll(filepath.Dir(p), 0o755)
+	if err := os.WriteFile(p, []byte(s), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	os.Chtimes(p, mt, mt)
+}
+
+func find(es []Entry, local string) Entry {
+	for _, e := range es {
+		if e.Local == local {
+			return e
+		}
+	}
+	return Entry{Status: -1}
+}
+
+func TestFlow(t *testing.T) {
+	s, home := setup(t)
+	old := time.Now().Add(-time.Hour)
+	rc := filepath.Join(home, ".bashrc")
+	nv := filepath.Join(home, ".config/nvim/init.lua")
+	write(t, rc, "a\n", old)
+	write(t, nv, "x\n", old)
+
+	if n, err := s.Add(rc, false, nil); n != 1 || err != nil {
+		t.Fatal(n, err)
+	}
+	if n, err := s.Add(filepath.Join(home, ".config/nvim"), false, nil); n != 1 || err != nil {
+		t.Fatal(n, err)
+	}
+	if _, err := os.Stat(filepath.Join(s.M.Repo, "config.dot/nvim/init.lua")); err != nil {
+		t.Fatal(err)
+	}
+	st, _ := os.Stat(filepath.Join(s.M.Repo, "bashrc.dot"))
+	if st.Mode().Perm() != 0o640 {
+		t.Errorf("mode %o", st.Mode().Perm())
+	}
+
+	es, _ := s.Scan(true)
+	if find(es, rc).Status != Same || find(es, nv).Status != Same {
+		t.Fatalf("want same: %+v", es)
+	}
+
+	// Local change, newer.
+	write(t, rc, "b\n", time.Now())
+	es, _ = s.Scan(true)
+	e := find(es, rc)
+	if e.Status != LocalNewer {
+		t.Fatalf("want local newer, got %d", e.Status)
+	}
+	if err := s.UseLocal(e); err != nil {
+		t.Fatal(err)
+	}
+	es, _ = s.Scan(true)
+	if find(es, rc).Status != Same {
+		t.Fatal("want same after sync")
+	}
+
+	// Same time and size: a quick scan doesn't read it, a full one does.
+	fi, _ := os.Stat(rc)
+	write(t, rc, strings.Repeat("x", int(fi.Size())), fi.ModTime())
+	if es, _ = s.Scan(false); find(es, rc).Status != Same {
+		t.Fatal("quick scan read the file")
+	}
+	if es, _ = s.Scan(true); find(es, rc).Status != Differ {
+		t.Fatal("full scan missed the change")
+	}
+	s.UseLocal(find(es, rc))
+
+	// Candidate next to nvim/init.lua; subfolders are not looked at.
+	write(t, filepath.Join(home, ".config/nvim/p.lua"), "p\n", old)
+	write(t, filepath.Join(home, ".config/nvim/skip.log"), "p\n", old)
+	write(t, filepath.Join(home, ".config/nvim/lua/sub.lua"), "p\n", old)
+	s.Ignore = paths.NewIgnore([]string{"*.log"})
+	c := s.Candidates(es)
+	if len(c) != 1 || filepath.Base(c[0]) != "p.lua" {
+		t.Fatalf("candidates %v", c)
+	}
+
+	// Missing locally, restore.
+	os.Remove(nv)
+	es, _ = s.Scan(true)
+	e = find(es, nv)
+	if e.Status != Missing {
+		t.Fatal("want missing")
+	}
+	if err := s.UseRepo(e); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(nv); string(b) != "x\n" {
+		t.Fatal("restore failed")
+	}
+	// Remove from repo.
+	es, _ = s.Scan(true)
+	if err := s.Remove(find(es, nv)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(s.M.Repo, "config.dot")); err == nil {
+		t.Error("empty repo folders should go")
+	}
+}
+
+func TestEncrypted(t *testing.T) {
+	s, home := setup(t)
+	k, err := crypt.Generate(filepath.Join(home, "key.age"), "pw")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := crypt.Load(filepath.Join(home, "key.age"), "bad"); err == nil {
+		t.Fatal("bad passphrase accepted")
+	}
+	if k, err = crypt.Load(filepath.Join(home, "key.age"), "pw"); err != nil {
+		t.Fatal(err)
+	}
+	id := filepath.Join(home, ".ssh/id")
+	write(t, id, "secret\n", time.Now().Add(-time.Hour))
+	os.Chmod(id, 0o600)
+	if _, err := s.Add(id, true, nil); err == nil {
+		t.Fatal("add without key should fail")
+	}
+	s.Key = k
+	if _, err := s.Add(id, true, nil); err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := os.ReadFile(filepath.Join(s.M.Repo, "ssh.dot/id.age"))
+	if len(raw) == 0 || string(raw[:21]) != "age-encryption.org/v1" {
+		t.Fatalf("not age: %q", raw[:20])
+	}
+	es, _ := s.Scan(true)
+	if find(es, id).Status != Same {
+		t.Fatal("want same")
+	}
+	s.Key = nil
+	es, _ = s.Scan(true)
+	if find(es, id).Status != Locked {
+		t.Fatal("want locked")
+	}
+	s.Key = k
+	os.Remove(id)
+	os.Remove(filepath.Dir(id))
+	es, _ = s.Scan(true)
+	if err := s.UseRepo(find(es, id)); err != nil {
+		t.Fatal(err)
+	}
+	st, _ := os.Stat(id)
+	if b, _ := os.ReadFile(id); string(b) != "secret\n" || st.Mode().Perm() != 0o600 {
+		t.Fatalf("restore: %q %o", b, st.Mode().Perm())
+	}
+}
+
+func TestModesSplit(t *testing.T) {
+	s, home := setup(t)
+	rc := filepath.Join(home, ".bashrc")
+	write(t, rc, "a\n", time.Now())
+	if _, err := s.Add(rc, false, nil); err != nil {
+		t.Fatal(err)
+	}
+	// A system file in the repo, made by hand.
+	write(t, filepath.Join(s.M.Repo, "root/etc/hostname"), "box\n", time.Now())
+	es, _ := s.Scan(true)
+	if len(es) != 1 || es[0].Local != rc {
+		t.Fatalf("user mode: %+v", es)
+	}
+	s.System = true
+	es, _ = s.Scan(true)
+	if len(es) != 1 || es[0].Local != "/etc/hostname" {
+		t.Fatalf("system mode: %+v", es)
+	}
+	if _, err := s.Add(rc, false, nil); err == nil {
+		t.Fatal("user file added in system mode")
+	}
+}
+
+func TestMatchTimes(t *testing.T) {
+	s, home := setup(t)
+	rc := filepath.Join(home, ".bashrc")
+	old := time.Now().Add(-time.Hour).Truncate(time.Second)
+	write(t, rc, "a\n", old)
+	s.Add(rc, false, nil)
+	repo := filepath.Join(s.M.Repo, "bashrc.dot")
+	mtime := func(p string) time.Time { fi, _ := os.Stat(p); return fi.ModTime() }
+
+	// Same content, newer local time: repo time is copied to local.
+	os.Chtimes(rc, time.Now(), time.Now())
+	if es, _ := s.Scan(true); find(es, rc).Status != Same || !mtime(rc).Equal(old) {
+		t.Fatal("local time not set from repo", mtime(rc))
+	}
+	// mtime_from = none: both times stay.
+	s.MtimeFrom = "none"
+	later := time.Now().Add(time.Minute).Truncate(time.Second)
+	os.Chtimes(rc, later, later)
+	if es, _ := s.Scan(true); find(es, rc).Status != Same || !mtime(rc).Equal(later) || mtime(repo).Equal(later) {
+		t.Fatal("none changed a time")
+	}
+	// mtime_from = local: local time is copied to the repo.
+	s.MtimeFrom = "local"
+	now := time.Now().Truncate(time.Second)
+	os.Chtimes(rc, now, now)
+	if es, _ := s.Scan(true); find(es, rc).Status != Same || !mtime(repo).Equal(now) {
+		t.Fatal("repo time not set from local", mtime(repo))
+	}
+}
+
+func TestSymlink(t *testing.T) {
+	s, home := setup(t)
+	target := filepath.Join(home, "dots", "zshrc")
+	write(t, target, "a\n", time.Now().Add(-time.Hour))
+	link := filepath.Join(home, ".zshrc")
+	os.Symlink(target, link)
+	if n, err := s.Add(home, false, nil); err != nil || n != 2 { // dots/zshrc and the link
+		t.Fatal(n, err)
+	}
+	es, _ := s.Scan(true)
+	write(t, filepath.Join(s.M.Repo, "zshrc.dot"), "b\n", time.Now())
+	es, _ = s.Scan(true)
+	if err := s.UseRepo(find(es, link)); err != nil {
+		t.Fatal(err)
+	}
+	if fi, _ := os.Lstat(link); fi.Mode()&os.ModeSymlink == 0 {
+		t.Fatal("restore replaced the link")
+	}
+	if b, _ := os.ReadFile(target); string(b) != "b\n" {
+		t.Fatalf("target %q", b)
+	}
+}

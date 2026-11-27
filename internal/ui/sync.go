@@ -1,0 +1,366 @@
+package ui
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"unicode"
+	"unicode/utf8"
+
+	"yurt/internal/diff"
+	"yurt/internal/state"
+	"yurt/internal/term"
+)
+
+// ---- diff view ----
+
+type diffView struct {
+	e      state.Entry
+	rows   []diff.Row
+	note   string // shown instead of a diff
+	scroll int
+	sync   *syncRun // nil when only viewing
+}
+
+func newDiffView(a *App, e state.Entry, run *syncRun) *diffView {
+	v := &diffView{e: e, sync: run}
+	if e.Status == state.Missing {
+		v.note = "missing locally"
+		return v
+	}
+	local, repo, err := a.st.Pair(e)
+	switch {
+	case err != nil:
+		v.note = err.Error()
+	case diff.Binary(local) || diff.Binary(repo):
+		v.note = "binary"
+	default:
+		v.rows = diff.Words(string(repo), string(local))
+	}
+	return v
+}
+
+const timeFmt = "2006-01-02 15:04"
+
+func (v *diffView) header(a *App) []term.Line {
+	var out []term.Line
+	if v.e.Status == state.Missing {
+		// Always shown, hints or not: a wrong key here loses a file.
+		keys := hintLine([]string{"r: restore", "R: restore all missing", "d: delete from repo", "n: skip", "esc: stop"})
+		return append(out, term.Text(" "+v.note, sRed), nil, append(term.Line{{Text: " ", St: term.Plain}}, keys...))
+	}
+	return append(out,
+		term.Line{{Text: " local ", St: sGreen}, {Text: v.e.LocalMod.Format(timeFmt), St: term.Plain}},
+		term.Line{{Text: " repo  ", St: sRed}, {Text: v.e.RepoMod.Format(timeFmt), St: term.Plain}},
+		nil)
+}
+
+func pieceStyle(k diff.Kind, text string) term.Style {
+	switch k {
+	case diff.Local:
+		if strings.TrimFunc(text, unicode.IsSpace) == "" {
+			return term.Style{FG: -1, BG: cGreen}
+		}
+		return sGreen
+	case diff.Repo:
+		if strings.TrimFunc(text, unicode.IsSpace) == "" {
+			return term.Style{FG: -1, BG: cRed}
+		}
+		return sRed
+	case diff.Gap:
+		return sDim
+	}
+	return term.Plain
+}
+
+// wrap turns diff rows into screen lines no wider than w.
+func wrap(rows []diff.Row, w int) []term.Line {
+	if w < 1 {
+		w = 1
+	}
+	var out []term.Line
+	for _, r := range rows {
+		var cur term.Line
+		n := 0
+		for _, p := range r {
+			txt := term.Clean(p.Text)
+			st := pieceStyle(p.Kind, p.Text)
+			for txt != "" {
+				room := w - n
+				if room == 0 {
+					out = append(out, cur)
+					cur, n = nil, 0
+					room = w
+				}
+				part := txt
+				if utf8.RuneCountInString(part) > room {
+					part = string([]rune(txt)[:room])
+				}
+				cur = append(cur, term.Seg{Text: part, St: st})
+				n += utf8.RuneCountInString(part)
+				txt = txt[len(part):]
+			}
+		}
+		out = append(out, cur)
+	}
+	return out
+}
+
+func (v *diffView) body(w int) []term.Line {
+	if v.note != "" && v.e.Status != state.Missing {
+		return []term.Line{term.Text(v.note, sDim)}
+	}
+	return wrap(v.rows, w)
+}
+
+func (v *diffView) Draw(a *App, w, h int) []term.Line {
+	top := v.header(a)
+	body := v.body(w - 3)
+	for i, l := range body {
+		body[i] = append(term.Line{{Text: " ", St: term.Plain}}, l...)
+	}
+	bh := paneRows(h) - len(top)
+	if v.scroll > len(body)-bh {
+		v.scroll = len(body) - bh
+	}
+	if v.scroll < 0 {
+		v.scroll = 0
+	}
+	end := min(len(body), v.scroll+bh)
+	d, f := filepath.Split(v.e.Local)
+	return frame(a, w, h, shortDir(a, d)+f, append(top, body[v.scroll:end]...), nil)
+}
+
+func (v *diffView) Hints(a *App) []string {
+	if v.sync == nil {
+		return []string{"j/k: scroll", "h: back"}
+	}
+	if v.e.Status == state.Missing {
+		return nil // the keys are on the screen
+	}
+	return []string{"y: newer wins", "l: keep local", "r: keep repo", "e: edit", "n: skip", "esc: stop"}
+}
+
+func (v *diffView) Key(a *App, k string) {
+	page := (a.t.H - 5) / 2
+	switch k {
+	case "j", "down":
+		v.scroll++
+		return
+	case "k", "up":
+		v.scroll--
+		return
+	case "ctrl-d", "pgdn":
+		v.scroll += page
+		return
+	case "ctrl-u", "pgup":
+		v.scroll -= page
+		return
+	case "g", "home":
+		v.scroll = 0
+		return
+	case "G", "end":
+		v.scroll = 1 << 30
+		return
+	}
+	if v.sync == nil {
+		if k == "h" || k == "esc" || k == "left" {
+			a.pop()
+		}
+		return
+	}
+	v.sync.key(a, v.e, k)
+}
+
+// ---- sync ----
+
+type syncRun struct {
+	queue []state.Entry
+	i     int
+	ok    int
+	fail  int
+	first error
+}
+
+func (a *App) sync() {
+	if !a.conf().TrustMtime {
+		a.scan(true) // read everything, not only what changed size or time
+	}
+	for _, e := range a.entries {
+		if e.Status == state.Locked && a.st.Key == nil {
+			a.unlock(a.sync)
+			return
+		}
+	}
+	var queue []state.Entry
+	for _, e := range a.entries {
+		switch e.Status {
+		case state.LocalNewer, state.RepoNewer, state.Differ, state.Missing:
+			queue = append(queue, e)
+		}
+	}
+	if len(queue) == 0 {
+		a.say("nothing to sync")
+		return
+	}
+	a.runSync(queue)
+}
+
+func (a *App) runSync(queue []state.Entry) {
+	(&syncRun{queue: queue}).show(a)
+}
+
+// newerSide reports whether local should win: the newer side, or local
+// when neither is newer.
+func newerSide(e state.Entry) bool {
+	local, ok := state.Newer(e)
+	return local || !ok
+}
+
+func (r *syncRun) do(err error) {
+	if err != nil {
+		r.fail++
+		if r.first == nil {
+			r.first = err
+		}
+		return
+	}
+	r.ok++
+}
+
+// show the next item, or finish.
+func (r *syncRun) show(a *App) {
+	if r.i >= len(r.queue) {
+		r.finish(a)
+		return
+	}
+	a.push(newDiffView(a, r.queue[r.i], r))
+}
+
+func (r *syncRun) finish(a *App) {
+	a.rescan()
+	switch {
+	case r.fail > 0:
+		a.fail(fmt.Errorf("synced %d, failed %d: %v", r.ok, r.fail, r.first))
+	default:
+		a.say("synced %d", r.ok)
+	}
+}
+
+func (r *syncRun) next(a *App) {
+	a.pop()
+	r.i++
+	r.show(a)
+}
+
+func (r *syncRun) key(a *App, e state.Entry, k string) {
+	missing := e.Status == state.Missing
+	switch k {
+	case "y":
+		if missing {
+			return // y must never delete: d does
+		}
+		if newerSide(e) {
+			r.do(a.st.UseLocal(e))
+		} else {
+			r.do(a.st.UseRepo(e))
+		}
+	case "l":
+		if missing {
+			return
+		}
+		r.do(a.st.UseLocal(e))
+	case "r":
+		r.do(a.st.UseRepo(e))
+	case "d":
+		if !missing {
+			return
+		}
+		r.do(a.st.Remove(e))
+	case "R":
+		if !missing {
+			return
+		}
+		// Restore this and every later missing file (a new machine).
+		rest := append([]state.Entry{}, r.queue[:r.i+1]...)
+		for _, q := range r.queue[r.i:] {
+			if q.Status == state.Missing {
+				r.do(a.st.UseRepo(q))
+			} else {
+				rest = append(rest, q)
+			}
+		}
+		r.queue = rest
+	case "e":
+		if missing {
+			return
+		}
+		data, changed, err := a.edit(e)
+		if err != nil {
+			a.fail(err)
+			return
+		}
+		if !changed {
+			return
+		}
+		r.do(a.st.UseBoth(e, data))
+	case "n":
+	case "h", "esc":
+		a.pop()
+		r.finish(a)
+		return
+	default:
+		return
+	}
+	r.next(a)
+}
+
+// edit opens both sides in $EDITOR. The edited local copy becomes the
+// result for both sides. changed is false if it was left as it was.
+func (a *App) edit(e state.Entry) ([]byte, bool, error) {
+	local, repo, err := a.st.Pair(e)
+	if err != nil {
+		return nil, false, err
+	}
+	base := os.Getenv("XDG_RUNTIME_DIR")
+	if base == "" {
+		base = os.TempDir()
+	}
+	dir, err := os.MkdirTemp(base, "yurt-")
+	if err != nil {
+		return nil, false, err
+	}
+	defer os.RemoveAll(dir)
+	name := filepath.Base(e.Local)
+	lp := filepath.Join(dir, "local-"+name)
+	rp := filepath.Join(dir, "repo-"+name)
+	if err := os.WriteFile(lp, local, 0o600); err != nil {
+		return nil, false, err
+	}
+	if err := os.WriteFile(rp, repo, 0o600); err != nil {
+		return nil, false, err
+	}
+	args := strings.Fields(os.Getenv("EDITOR"))
+	if len(args) == 0 {
+		args = []string{"vi"}
+	}
+	switch filepath.Base(args[0]) {
+	case "vim", "nvim":
+		args = append(args, "-d")
+	}
+	args = append(args, lp, rp)
+	cmd := exec.Command(args[0], args[1:]...)
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
+	if err := a.t.Suspend(cmd.Run); err != nil {
+		return nil, false, errors.New("editor failed")
+	}
+	out, err := os.ReadFile(lp)
+	if err != nil {
+		return nil, false, err
+	}
+	return out, !bytes.Equal(out, local), nil
+}

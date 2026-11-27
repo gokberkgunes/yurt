@@ -1,0 +1,425 @@
+// Package state scans the repo, compares it with local files and applies
+// changes.
+package state
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
+
+	"yurt/internal/crypt"
+	"yurt/internal/fsx"
+	"yurt/internal/paths"
+)
+
+// Status of a managed file.
+type Status int
+
+const (
+	Same       Status = iota
+	LocalNewer        // differ, local is newer
+	RepoNewer         // differ, repo is newer
+	Differ            // differ, same mtime
+	Missing           // gone locally
+	Locked            // encrypted, key not loaded
+	Broken            // can't read or bad name
+)
+
+// Entry is one managed file.
+type Entry struct {
+	Rel      string // repo-relative
+	Local    string // absolute local path
+	Enc      bool
+	System   bool
+	Status   Status
+	LocalMod time.Time
+	RepoMod  time.Time
+	Err      error
+}
+
+// Store ties everything together.
+type Store struct {
+	M      paths.Mapper
+	L      *fsx.Local
+	Key    *crypt.Key
+	Ignore paths.Ignore
+	System bool // system mode
+	// MtimeFrom is the side whose time is copied when both sides match
+	// but their times differ: "repo", "local" or "none" (leave both).
+	MtimeFrom string
+}
+
+func (s *Store) repoPath(rel string) string { return filepath.Join(s.M.Repo, rel) }
+
+// IgnoreRel is the path used for ignore matching.
+func (s *Store) IgnoreRel(local string) string {
+	if rel, ok := paths.Under(s.M.Home, local); ok {
+		return rel
+	}
+	return local
+}
+
+// Scan reads the repo and compares every file. With full false, a file
+// whose two sides have the same time (and size, if not encrypted) counts
+// as same without being read.
+func (s *Store) Scan(full bool) ([]Entry, error) {
+	if err := os.MkdirAll(s.M.Repo, 0o700); err != nil {
+		return nil, err
+	}
+	var out []Entry
+	err := filepath.WalkDir(s.M.Repo, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+		if p == s.M.Repo {
+			return nil
+		}
+		if strings.HasPrefix(d.Name(), ".") {
+			if d.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if d.IsDir() || !d.Type().IsRegular() {
+			return nil
+		}
+		rel, _ := filepath.Rel(s.M.Repo, p)
+		e := Entry{Rel: rel}
+		local, enc, system, err := s.M.ToLocal(rel)
+		if err != nil {
+			e.Local, e.Status, e.Err = rel, Broken, err
+			out = append(out, e)
+			return nil
+		}
+		if system != s.System { // each mode shows its own files
+			return nil
+		}
+		e.Local, e.Enc, e.System = local, enc, system
+		s.check(&e, full)
+		out = append(out, e)
+		return nil
+	})
+	sort.Slice(out, func(i, j int) bool { return out[i].Local < out[j].Local })
+	return out, err
+}
+
+func (s *Store) check(e *Entry, full bool) {
+	rst, err := os.Stat(s.repoPath(e.Rel))
+	if err != nil {
+		e.Status, e.Err = Broken, err
+		return
+	}
+	e.RepoMod = rst.ModTime()
+	info, err := s.L.Stat(e.Local)
+	if err != nil {
+		e.Status, e.Err = Broken, err
+		return
+	}
+	if !info.Exists {
+		e.Status = Missing
+		return
+	}
+	if info.Dir {
+		e.Status, e.Err = Broken, errors.New("is a folder locally")
+		return
+	}
+	e.LocalMod = info.MTime
+	if !full && info.MTime.Equal(e.RepoMod) && (e.Enc || info.Size == rst.Size()) {
+		e.Status = Same
+		return
+	}
+	if e.Enc && s.Key == nil {
+		e.Status = Locked
+		return
+	}
+	local, repo, err := s.Pair(*e)
+	if err != nil {
+		e.Status, e.Err = Broken, err
+		return
+	}
+	switch {
+	case bytes.Equal(local, repo):
+		e.Status = Same
+		s.matchTimes(e) // so the next quick check skips it
+	case e.LocalMod.After(e.RepoMod):
+		e.Status = LocalNewer
+	case e.RepoMod.After(e.LocalMod):
+		e.Status = RepoNewer
+	default:
+		e.Status = Differ
+	}
+}
+
+// matchTimes gives both sides of a same file the same time, taken from
+// the side MtimeFrom names. Errors are ignored: it is only a speedup.
+func (s *Store) matchTimes(e *Entry) {
+	if s.MtimeFrom == "none" || e.LocalMod.Equal(e.RepoMod) {
+		return
+	}
+	if s.MtimeFrom == "local" {
+		if os.Chtimes(s.repoPath(e.Rel), e.LocalMod, e.LocalMod) == nil {
+			e.RepoMod = e.LocalMod
+		}
+	} else if s.L.Touch(e.Local, e.RepoMod) == nil {
+		e.LocalMod = e.RepoMod
+	}
+}
+
+// Repo reads the plain repo content.
+func (s *Store) Repo(e Entry) ([]byte, error) {
+	b, err := os.ReadFile(s.repoPath(e.Rel))
+	if err != nil || !e.Enc {
+		return b, err
+	}
+	if s.Key == nil {
+		return nil, errors.New("locked")
+	}
+	return s.Key.Decrypt(b)
+}
+
+// Pair reads both sides as plain text.
+func (s *Store) Pair(e Entry) (local, repo []byte, err error) {
+	if local, err = s.L.Read(e.Local); err != nil {
+		return nil, nil, err
+	}
+	repo, err = s.Repo(e)
+	return local, repo, err
+}
+
+func (s *Store) writeRepo(rel string, local string, plain []byte, enc bool, mode fs.FileMode, mtime time.Time) error {
+	data := plain
+	if enc {
+		if s.Key == nil {
+			return errors.New("locked")
+		}
+		var err error
+		if data, err = s.Key.Encrypt(plain); err != nil {
+			return err
+		}
+	}
+	p := s.repoPath(rel)
+	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(p), ".yurt-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name())
+	if _, err := tmp.Write(data); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Chmod(tmp.Name(), mode|0o600); err != nil {
+		return err
+	}
+	if err := os.Chtimes(tmp.Name(), mtime, mtime); err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), p)
+}
+
+// dirMode is the mode for a local folder made by a restore.
+func (s *Store) dirMode(localDir string) fs.FileMode {
+	if s.M.IsSystem(localDir) {
+		return 0o755
+	}
+	return 0o700
+}
+
+// UseLocal copies local to repo.
+func (s *Store) UseLocal(e Entry) error {
+	info, err := s.L.Stat(e.Local)
+	if err != nil {
+		return err
+	}
+	data, err := s.L.Read(e.Local)
+	if err != nil {
+		return err
+	}
+	return s.writeRepo(e.Rel, e.Local, data, e.Enc, info.Mode, info.MTime)
+}
+
+// UseRepo copies repo to local.
+func (s *Store) UseRepo(e Entry) error {
+	st, err := os.Stat(s.repoPath(e.Rel))
+	if err != nil {
+		return err
+	}
+	data, err := s.Repo(e)
+	if err != nil {
+		return err
+	}
+	return s.L.Write(e.Local, data, st.Mode().Perm(), st.ModTime(), s.dirMode)
+}
+
+// UseBoth writes the same content to both sides.
+func (s *Store) UseBoth(e Entry, data []byte) error {
+	now := time.Now()
+	mode := fs.FileMode(0o600)
+	if st, err := os.Stat(s.repoPath(e.Rel)); err == nil {
+		mode = st.Mode().Perm()
+	}
+	if err := s.L.Write(e.Local, data, mode, now, s.dirMode); err != nil {
+		return err
+	}
+	info, err := s.L.Stat(e.Local)
+	if err != nil {
+		return err
+	}
+	return s.writeRepo(e.Rel, e.Local, data, e.Enc, info.Mode, now)
+}
+
+// Newer picks the newer side. ok is false when both have the same time.
+func Newer(e Entry) (local, ok bool) {
+	switch e.Status {
+	case LocalNewer:
+		return true, true
+	case RepoNewer:
+		return false, true
+	}
+	return false, false
+}
+
+// Remove deletes a file from the repo (never the local file).
+func (s *Store) Remove(e Entry) error {
+	p := s.repoPath(e.Rel)
+	if err := os.Remove(p); err != nil {
+		return err
+	}
+	for d := filepath.Dir(p); d != s.M.Repo && len(d) > len(s.M.Repo); d = filepath.Dir(d) {
+		if os.Remove(d) != nil {
+			break
+		}
+	}
+	return nil
+}
+
+// Add puts a local file, or every file under a folder, in the repo.
+func (s *Store) Add(local string, enc bool, managed map[string]Entry) (int, error) {
+	local = filepath.Clean(local)
+	if sys := s.M.IsSystem(local); sys != s.System {
+		if sys {
+			return 0, errors.New("system file: press R")
+		}
+		return 0, errors.New("user file: press R")
+	}
+	if enc && s.Key == nil {
+		return 0, errors.New("locked")
+	}
+	info, err := s.L.Stat(local)
+	if err != nil {
+		return 0, err
+	}
+	if !info.Exists {
+		return 0, errors.New("not found")
+	}
+	if !info.Dir {
+		if _, ok := managed[local]; ok {
+			return 0, errors.New("already added")
+		}
+		return 1, s.addFile(local, enc)
+	}
+	n := 0
+	var first error
+	filepath.WalkDir(local, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+		if _, in := paths.Under(s.M.Repo, p); in {
+			return filepath.SkipDir
+		}
+		if s.Ignore.Hides(s.IgnoreRel(p), d.IsDir()) {
+			if d.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if _, ok := managed[p]; ok || d.IsDir() || !isFile(p, d) {
+			return nil
+		}
+		if err := s.addFile(p, enc); err != nil {
+			if first == nil {
+				first = err
+			}
+			return nil
+		}
+		n++
+		return nil
+	})
+	return n, first
+}
+
+func (s *Store) addFile(local string, enc bool) error {
+	rel, err := s.M.ToRepo(local, enc)
+	if err != nil {
+		return err
+	}
+	other, _ := s.M.ToRepo(local, !enc)
+	if _, err := os.Stat(s.repoPath(other)); err == nil {
+		return fmt.Errorf("%s: already added", filepath.Base(local))
+	}
+	if _, err := os.Stat(s.repoPath(rel)); err == nil {
+		return fmt.Errorf("%s: already added", filepath.Base(local))
+	}
+	info, err := s.L.Stat(local)
+	if err != nil {
+		return err
+	}
+	data, err := s.L.Read(local)
+	if err != nil {
+		return err
+	}
+	return s.writeRepo(rel, local, data, enc, info.Mode, info.MTime)
+}
+
+// isFile reports whether a folder entry is a file, or a symlink to one.
+func isFile(p string, d fs.DirEntry) bool {
+	if d.Type()&fs.ModeSymlink != 0 {
+		st, err := os.Stat(p)
+		return err == nil && st.Mode().IsRegular()
+	}
+	return d.Type().IsRegular()
+}
+
+// Candidates finds files that could be added: unmanaged files directly
+// in a folder that holds a managed file, not in its subfolders. Home and
+// / are not looked at.
+func (s *Store) Candidates(entries []Entry) []string {
+	managed := map[string]bool{}
+	dirs := map[string]bool{}
+	for _, e := range entries {
+		if e.Status == Broken {
+			continue
+		}
+		managed[e.Local] = true
+		d := filepath.Dir(e.Local)
+		if d != s.M.Home && d != "/" && e.System == s.System {
+			dirs[d] = true
+		}
+	}
+	var out []string
+	for d := range dirs {
+		ents, _ := os.ReadDir(d)
+		for _, de := range ents {
+			p := filepath.Join(d, de.Name())
+			if !isFile(p, de) || managed[p] || s.Ignore.Match(s.IgnoreRel(p), false) {
+				continue
+			}
+			if _, err := s.M.ToRepo(p, false); err == nil {
+				out = append(out, p)
+			}
+		}
+	}
+	sort.Strings(out)
+	return out
+}
