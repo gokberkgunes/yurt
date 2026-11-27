@@ -265,3 +265,71 @@ func TestLooksSecret(t *testing.T) {
 		}
 	}
 }
+
+func TestVault(t *testing.T) {
+	s, home := setup(t)
+	k, err := crypt.Generate(filepath.Join(home, "key.age"), "pw")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.VaultPath = filepath.Join(home, ".config/yurt/vault.age")
+	ssh := filepath.Join(home, ".ssh", "id_ed25519")
+	write(t, ssh, "secret\n", time.Now().Add(-time.Hour))
+
+	// Locked: nothing can be added.
+	s.Scan(true)
+	if _, err := s.AddVault(ssh, nil); err == nil {
+		t.Fatal("added while locked")
+	}
+	s.Key = k
+	s.Scan(true)
+	if n, err := s.AddVault(filepath.Dir(ssh), nil); err != nil || n != 1 {
+		t.Fatal(n, err)
+	}
+	// The repo holds nothing: no name leaks.
+	if ents, _ := os.ReadDir(s.M.Repo); len(ents) != 0 {
+		t.Fatal("vault file in the repo")
+	}
+	es, _ := s.Scan(true)
+	if e := find(es, ssh); !e.Vault || e.Status != Same {
+		t.Fatalf("%+v", e)
+	}
+
+	// Change locally, sync to the vault, read it back fresh.
+	write(t, ssh, "new\n", time.Now())
+	es, _ = s.Scan(true)
+	if e := find(es, ssh); e.Status != LocalNewer {
+		t.Fatalf("%+v", e)
+	}
+	if err := s.UseLocal(find(es, ssh)); err != nil {
+		t.Fatal(err)
+	}
+	fresh := &Store{M: s.M, L: s.L, Key: k, VaultPath: s.VaultPath}
+	es, _ = fresh.Scan(true)
+	if e := find(es, ssh); e.Status != Same {
+		t.Fatalf("after reopen: %+v", e)
+	}
+
+	// Locked again: one locked entry, no names.
+	fresh.Key = nil
+	if es, _ = fresh.Scan(true); len(es) != 1 || es[0].Status != Locked || es[0].Local != s.VaultPath {
+		t.Fatalf("locked: %+v", es)
+	}
+
+	// Missing locally, restore; then remove from the vault.
+	os.Remove(ssh)
+	es, _ = s.Scan(true)
+	if err := s.UseRepo(find(es, ssh)); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(ssh); string(b) != "new\n" {
+		t.Fatalf("restored %q", b)
+	}
+	es, _ = s.Scan(true)
+	if err := s.Remove(find(es, ssh)); err != nil {
+		t.Fatal(err)
+	}
+	if es, _ = s.Scan(true); len(es) != 0 {
+		t.Fatalf("after remove: %+v", es)
+	}
+}

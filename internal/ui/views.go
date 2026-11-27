@@ -172,9 +172,9 @@ func (v *listView) Hints(a *App) []string {
 
 func (v *browserView) Hints(a *App) []string {
 	if len(v.marks) > 0 {
-		return []string{"a: add", "e: encrypt", "d: remove", "i: ignore", "u: unselect", "esc: back"}
+		return []string{"a: add", "e: encrypt", "E: vault", "d: remove", "i: ignore", "u: unselect", "esc: back"}
 	}
-	return []string{"space: select", "a: add", "e: encrypt", "d: remove", "i: ignore", "/: find", "z: show/hide", "esc: back"}
+	return []string{"space: select", "a: add", "e: encrypt", "E: vault", "d: remove", "i: ignore", "/: find", "z: show/hide", "esc: back"}
 }
 
 // KeyMenu lists what can follow z.
@@ -898,7 +898,7 @@ func (v *browserView) Key(a *App, k string) {
 			v.marks = nil
 			a.toggleIgnore(ts)
 		}
-	case "a", "e":
+	case "a", "e", "E": // E: into the vault
 		ts := v.targets(p)
 		if v.cands {
 			ts = candsUnder(a.cands, ts) // only the files this view lists
@@ -906,11 +906,17 @@ func (v *browserView) Key(a *App, k string) {
 		if len(ts) == 0 {
 			return
 		}
-		add := func(enc bool) {
+		add := func(how string) {
 			n := 0
 			var first error
 			for _, t := range ts {
-				c, err := a.st.Add(t, enc, a.managed())
+				var c int
+				var err error
+				if how == "E" {
+					c, err = a.st.AddVault(t, a.managed())
+				} else {
+					c, err = a.st.Add(t, how == "e", a.managed())
+				}
 				n += c
 				if err != nil && first == nil {
 					first = err
@@ -928,9 +934,13 @@ func (v *browserView) Key(a *App, k string) {
 			}
 			a.say("added %d", n)
 		}
-		addEnc := func() { a.unlock(func() { add(true) }) }
-		if k == "e" {
+		addEnc := func() { a.unlock(func() { add("e") }) }
+		switch k {
+		case "e":
 			addEnc()
+			return
+		case "E":
+			a.unlock(func() { add("E") })
 			return
 		}
 		if s := secrets(a, ts); len(s) > 0 {
@@ -941,13 +951,13 @@ func (v *browserView) Key(a *App, k string) {
 			a.push(&confirmView{
 				lines: []string{fmt.Sprintf("%d %s secret: %s", len(s), look, strings.Join(s, ", ")), "Add without encryption? e encrypts instead. [y/e/n]"},
 				keys: map[string]func(){
-					"y": func() { a.pop(); add(false) },
+					"y": func() { a.pop(); add("a") },
 					"e": func() { a.pop(); addEnc() },
 				},
 			})
 			return
 		}
-		add(false)
+		add("a")
 	case "d":
 		ts := v.targets(p)
 		var es []state.Entry

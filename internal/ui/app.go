@@ -80,9 +80,10 @@ func Run() error {
 
 	a := &App{cfg: cfg, cfgPath: filepath.Join(cfgDir, "config"), keyPath: filepath.Join(cfgDir, "key.age"), bg: -1}
 	a.st = &state.Store{
-		M:      paths.Mapper{Home: home, Repo: filepath.Join(home, ".local", "share", "yurt")},
-		L:      &fsx.Local{Auth: a.sudoAuth},
-		Ignore: paths.NewIgnore(cfg.Ignore),
+		M:         paths.Mapper{Home: home, Repo: filepath.Join(home, ".local", "share", "yurt")},
+		L:         &fsx.Local{Auth: a.sudoAuth},
+		Ignore:    paths.NewIgnore(cfg.Ignore),
+		VaultPath: filepath.Join(cfgDir, "vault.age"),
 	}
 
 	a.t, err = term.Open()

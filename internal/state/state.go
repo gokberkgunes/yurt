@@ -36,6 +36,7 @@ type Entry struct {
 	Rel      string // repo-relative
 	Local    string // absolute local path
 	Enc      bool
+	Vault    bool // in the vault, not the repo
 	System   bool
 	Status   Status
 	LocalMod time.Time
@@ -53,6 +54,8 @@ type Store struct {
 	// MtimeFrom is the side whose time is copied when both sides match
 	// but their times differ: "repo", "local" or "none" (leave both).
 	MtimeFrom string
+	VaultPath string           // the vault file, next to the key
+	vault     map[string]vfile // nil while locked
 }
 
 func (s *Store) repoPath(rel string) string { return filepath.Join(s.M.Repo, rel) }
@@ -72,6 +75,7 @@ func (s *Store) Scan(full bool) ([]Entry, error) {
 	if err := os.MkdirAll(s.M.Repo, 0o700); err != nil {
 		return nil, err
 	}
+	verr := s.loadVault()
 	var out []Entry
 	err := filepath.WalkDir(s.M.Repo, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -105,17 +109,47 @@ func (s *Store) Scan(full bool) ([]Entry, error) {
 		out = append(out, e)
 		return nil
 	})
+	out = append(out, s.vaultEntries(full)...)
 	sort.Slice(out, func(i, j int) bool { return out[i].Local < out[j].Local })
-	return out, err
+	return out, errors.Join(err, verr)
+}
+
+// repoStat is the repo side's mode, time and size: the repo file, or the
+// vault's copy.
+func (s *Store) repoStat(e Entry) (fs.FileMode, time.Time, int64, error) {
+	if e.Vault {
+		f, ok := s.vault[e.Local]
+		if !ok {
+			return 0, time.Time{}, 0, errLocked
+		}
+		return f.mode, f.mtime, int64(len(f.data)), nil
+	}
+	st, err := os.Stat(s.repoPath(e.Rel))
+	if err != nil {
+		return 0, time.Time{}, 0, err
+	}
+	return st.Mode().Perm(), st.ModTime(), st.Size(), nil
+}
+
+// putRepo writes the repo side: the repo file, or the vault's copy.
+func (s *Store) putRepo(e Entry, data []byte, mode fs.FileMode, mtime time.Time) error {
+	if e.Vault {
+		if s.vault == nil {
+			return errLocked
+		}
+		s.vault[e.Local] = vfile{data, mode, mtime}
+		return s.saveVault()
+	}
+	return s.writeRepo(e.Rel, e.Local, data, e.Enc, mode, mtime)
 }
 
 func (s *Store) check(e *Entry, full bool) {
-	rst, err := os.Stat(s.repoPath(e.Rel))
+	_, rmod, rsize, err := s.repoStat(*e)
 	if err != nil {
 		e.Status, e.Err = Broken, err
 		return
 	}
-	e.RepoMod = rst.ModTime()
+	e.RepoMod = rmod
 	info, err := s.L.Stat(e.Local)
 	if err != nil {
 		e.Status, e.Err = Broken, err
@@ -130,7 +164,7 @@ func (s *Store) check(e *Entry, full bool) {
 		return
 	}
 	e.LocalMod = info.MTime
-	if !full && info.MTime.Equal(e.RepoMod) && (e.Enc || info.Size == rst.Size()) {
+	if !full && info.MTime.Equal(e.RepoMod) && (e.Enc || info.Size == rsize) {
 		e.Status = Same
 		return
 	}
@@ -163,7 +197,14 @@ func (s *Store) matchTimes(e *Entry) {
 		return
 	}
 	if s.MtimeFrom == "local" {
-		if os.Chtimes(s.repoPath(e.Rel), e.LocalMod, e.LocalMod) == nil {
+		if e.Vault {
+			f := s.vault[e.Local]
+			f.mtime = e.LocalMod
+			s.vault[e.Local] = f
+			if s.saveVault() == nil {
+				e.RepoMod = e.LocalMod
+			}
+		} else if os.Chtimes(s.repoPath(e.Rel), e.LocalMod, e.LocalMod) == nil {
 			e.RepoMod = e.LocalMod
 		}
 	} else if s.L.Touch(e.Local, e.RepoMod) == nil {
@@ -173,6 +214,13 @@ func (s *Store) matchTimes(e *Entry) {
 
 // Repo reads the plain repo content.
 func (s *Store) Repo(e Entry) ([]byte, error) {
+	if e.Vault {
+		f, ok := s.vault[e.Local]
+		if !ok {
+			return nil, errLocked
+		}
+		return f.data, nil
+	}
 	b, err := os.ReadFile(s.repoPath(e.Rel))
 	if err != nil || !e.Enc {
 		return b, err
@@ -246,12 +294,12 @@ func (s *Store) UseLocal(e Entry) error {
 	if err != nil {
 		return err
 	}
-	return s.writeRepo(e.Rel, e.Local, data, e.Enc, info.Mode, info.MTime)
+	return s.putRepo(e, data, info.Mode, info.MTime)
 }
 
 // UseRepo copies repo to local.
 func (s *Store) UseRepo(e Entry) error {
-	st, err := os.Stat(s.repoPath(e.Rel))
+	mode, mtime, _, err := s.repoStat(e)
 	if err != nil {
 		return err
 	}
@@ -259,15 +307,15 @@ func (s *Store) UseRepo(e Entry) error {
 	if err != nil {
 		return err
 	}
-	return s.L.Write(e.Local, data, st.Mode().Perm(), st.ModTime(), s.dirMode)
+	return s.L.Write(e.Local, data, mode, mtime, s.dirMode)
 }
 
 // UseBoth writes the same content to both sides.
 func (s *Store) UseBoth(e Entry, data []byte) error {
 	now := time.Now()
 	mode := fs.FileMode(0o600)
-	if st, err := os.Stat(s.repoPath(e.Rel)); err == nil {
-		mode = st.Mode().Perm()
+	if m, _, _, err := s.repoStat(e); err == nil {
+		mode = m
 	}
 	if err := s.L.Write(e.Local, data, mode, now, s.dirMode); err != nil {
 		return err
@@ -276,7 +324,7 @@ func (s *Store) UseBoth(e Entry, data []byte) error {
 	if err != nil {
 		return err
 	}
-	return s.writeRepo(e.Rel, e.Local, data, e.Enc, info.Mode, now)
+	return s.putRepo(e, data, info.Mode, now)
 }
 
 // Newer picks the newer side. ok is false when both have the same time.
@@ -292,6 +340,13 @@ func Newer(e Entry) (local, ok bool) {
 
 // Remove deletes a file from the repo (never the local file).
 func (s *Store) Remove(e Entry) error {
+	if e.Vault {
+		if _, ok := s.vault[e.Local]; !ok {
+			return errLocked
+		}
+		delete(s.vault, e.Local)
+		return s.saveVault()
+	}
 	p := s.repoPath(e.Rel)
 	if err := os.Remove(p); err != nil {
 		return err
@@ -437,7 +492,7 @@ func (s *Store) Candidates(entries []Entry) []string {
 	managed := map[string]bool{}
 	dirs := map[string]bool{}
 	for _, e := range entries {
-		if e.Status == Broken {
+		if e.Status == Broken || (e.Vault && e.Status == Locked) { // a locked vault is not a file to look around
 			continue
 		}
 		managed[e.Local] = true

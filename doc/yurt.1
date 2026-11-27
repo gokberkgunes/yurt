@@ -158,6 +158,13 @@ stops.
 .B e
 Add encrypted. Works on the selection too.
 .TP
+.B E
+Add to the vault: one encrypted file,
+.IR ~/.config/yurt/vault.age ,
+next to the key and never in the repo, so the repo shows neither the
+files nor their names.
+Works on the selection too.
+.TP
 .B d
 Remove from repo. The local file stays. Works on the selection too.
 .TP
@@ -404,3 +411,9 @@ next to an existing one.
 .TP
 .I ~/.config/yurt/key.age
 The age key.
+.TP
+.I ~/.config/yurt/vault.age
+The vault: files added with
+.BR E ,
+in one file, encrypted to the key.
+Carry it with the key; it is not in the repo.

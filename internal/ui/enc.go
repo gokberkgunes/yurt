@@ -61,7 +61,11 @@ func (v *encView) Draw(a *App, w, h int) []term.Line {
 	}
 	left := v.c.rows(fitAll(list, leftWidth(w)), paneRows(h))
 	e := files[v.c.sel]
-	right = append(right, nil, infoRow("Repo", filepath.Join(a.st.M.Short(a.st.M.Repo), e.Rel), term.Plain))
+	where := filepath.Join(a.st.M.Short(a.st.M.Repo), e.Rel)
+	if e.Vault {
+		where = a.st.M.Short(a.st.VaultPath)
+	}
+	right = append(right, nil, infoRow("Stored in", where, term.Plain))
 	return frame(a, w, h, "encryption", left, right)
 }
 
