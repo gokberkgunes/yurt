@@ -276,6 +276,20 @@ func (a *App) trackedPaths() []string {
 	return out
 }
 
+// secrets is the short names of files under ts that look secret.
+func secrets(a *App, ts []string) []string {
+	var out []string
+	for _, t := range ts {
+		fs, _ := a.st.Files(t, a.managed())
+		for _, f := range fs {
+			if state.LooksSecret(f) {
+				out = append(out, a.st.M.Short(f))
+			}
+		}
+	}
+	return out
+}
+
 // candsUnder is the candidates that are one of ts or inside one.
 func candsUnder(cands, ts []string) []string {
 	var out []string
@@ -892,11 +906,11 @@ func (v *browserView) Key(a *App, k string) {
 		if len(ts) == 0 {
 			return
 		}
-		add := func() {
+		add := func(enc bool) {
 			n := 0
 			var first error
 			for _, t := range ts {
-				c, err := a.st.Add(t, k == "e", a.managed())
+				c, err := a.st.Add(t, enc, a.managed())
 				n += c
 				if err != nil && first == nil {
 					first = err
@@ -914,11 +928,26 @@ func (v *browserView) Key(a *App, k string) {
 			}
 			a.say("added %d", n)
 		}
+		addEnc := func() { a.unlock(func() { add(true) }) }
 		if k == "e" {
-			a.unlock(add)
-		} else {
-			add()
+			addEnc()
+			return
 		}
+		if s := secrets(a, ts); len(s) > 0 {
+			look := "look"
+			if len(s) == 1 {
+				look = "looks"
+			}
+			a.push(&confirmView{
+				lines: []string{fmt.Sprintf("%d %s secret: %s", len(s), look, strings.Join(s, ", ")), "Add without encryption? e encrypts instead. [y/e/n]"},
+				keys: map[string]func(){
+					"y": func() { a.pop(); add(false) },
+					"e": func() { a.pop(); addEnc() },
+				},
+			})
+			return
+		}
+		add(false)
 	case "d":
 		ts := v.targets(p)
 		var es []state.Entry

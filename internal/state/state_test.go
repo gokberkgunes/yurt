@@ -247,3 +247,21 @@ func TestSymlink(t *testing.T) {
 		t.Fatalf("target %q", b)
 	}
 }
+
+func TestLooksSecret(t *testing.T) {
+	dir := t.TempDir()
+	key := filepath.Join(dir, "deploy")
+	write(t, key, "-----BEGIN OPENSSH PRIVATE KEY-----\nabc\n", time.Now())
+	plain := filepath.Join(dir, "init.lua")
+	write(t, plain, "set nu\n", time.Now())
+	for p, want := range map[string]bool{
+		key: true, plain: false,
+		filepath.Join(dir, "id_ed25519"): true, filepath.Join(dir, "id_ed25519.pub"): false,
+		filepath.Join(dir, ".netrc"): true, filepath.Join(dir, "api_token"): true,
+		filepath.Join(dir, "cert.pem"): true, filepath.Join(dir, "notes.txt"): false,
+	} {
+		if LooksSecret(p) != want {
+			t.Errorf("%s: want %v", filepath.Base(p), want)
+		}
+	}
+}

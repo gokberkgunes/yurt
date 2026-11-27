@@ -144,6 +144,16 @@ Shown at start, unless
 .TP
 .B a
 Add file or folder. With a selection: add all selected.
+Files that look secret (ssh keys,
+.IR .netrc ,
+.IR *.pem ,
+names with token or password, a PRIVATE KEY inside) are asked about first:
+.B y
+adds them plain,
+.B e
+encrypts instead,
+.B n
+stops.
 .TP
 .B e
 Add encrypted. Works on the selection too.

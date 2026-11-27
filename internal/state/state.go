@@ -306,31 +306,47 @@ func (s *Store) Remove(e Entry) error {
 
 // Add puts a local file, or every file under a folder, in the repo.
 func (s *Store) Add(local string, enc bool, managed map[string]Entry) (int, error) {
-	local = filepath.Clean(local)
-	if sys := s.M.IsSystem(local); sys != s.System {
-		if sys {
-			return 0, errors.New("system file: press R")
-		}
-		return 0, errors.New("user file: press R")
-	}
 	if enc && s.Key == nil {
 		return 0, errors.New("locked")
 	}
+	files, err := s.Files(local, managed)
+	n := 0
+	for _, f := range files {
+		if e := s.addFile(f, enc); e != nil {
+			if err == nil {
+				err = e
+			}
+			continue
+		}
+		n++
+	}
+	return n, err
+}
+
+// Files is what Add would add: the file, or every file under a folder
+// that isn't ignored or added already.
+func (s *Store) Files(local string, managed map[string]Entry) ([]string, error) {
+	local = filepath.Clean(local)
+	if sys := s.M.IsSystem(local); sys != s.System {
+		if sys {
+			return nil, errors.New("system file: press R")
+		}
+		return nil, errors.New("user file: press R")
+	}
 	info, err := s.L.Stat(local)
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
 	if !info.Exists {
-		return 0, errors.New("not found")
+		return nil, errors.New("not found")
 	}
 	if !info.Dir {
 		if _, ok := managed[local]; ok {
-			return 0, errors.New("already added")
+			return nil, errors.New("already added")
 		}
-		return 1, s.addFile(local, enc)
+		return []string{local}, nil
 	}
-	n := 0
-	var first error
+	var out []string
 	filepath.WalkDir(local, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return nil
@@ -344,19 +360,42 @@ func (s *Store) Add(local string, enc bool, managed map[string]Entry) (int, erro
 			}
 			return nil
 		}
-		if _, ok := managed[p]; ok || d.IsDir() || !isFile(p, d) {
-			return nil
+		if _, ok := managed[p]; !ok && !d.IsDir() && isFile(p, d) {
+			out = append(out, p)
 		}
-		if err := s.addFile(p, enc); err != nil {
-			if first == nil {
-				first = err
-			}
-			return nil
-		}
-		n++
 		return nil
 	})
-	return n, first
+	return out, nil
+}
+
+// LooksSecret guesses, from the name or the first bytes, whether a file
+// holds a secret that should not go in the repo unencrypted.
+func LooksSecret(p string) bool {
+	name := strings.ToLower(filepath.Base(p))
+	if strings.HasPrefix(name, "id_") && !strings.HasSuffix(name, ".pub") {
+		return true
+	}
+	switch filepath.Ext(name) {
+	case ".pem", ".key", ".p12", ".pfx", ".kdbx", ".gpg", ".asc":
+		return true
+	}
+	switch name {
+	case ".netrc", ".pgpass", "credentials", ".git-credentials", "secrets", ".env":
+		return true
+	}
+	for _, w := range []string{"token", "secret", "password", "passwd"} {
+		if strings.Contains(name, w) {
+			return true
+		}
+	}
+	f, err := os.Open(p)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	buf := make([]byte, 4096)
+	n, _ := f.Read(buf)
+	return bytes.Contains(buf[:n], []byte("PRIVATE KEY"))
 }
 
 func (s *Store) addFile(local string, enc bool) error {
