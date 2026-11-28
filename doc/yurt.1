@@ -301,6 +301,8 @@ hides the key hints on the bottom line.
 .BI passphrase_command " ="
 A command that prints the key passphrase, so you are not asked.
 If it fails or prints the wrong one, you are asked as usual.
+It runs without the terminal, so a command that asks on the terminal
+(a text-mode pin prompt) does not work; graphical prompts do.
 For KeePassXC with Secret Service on:
 .BR "secret-tool lookup service yurt" .
 .PP

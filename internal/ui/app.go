@@ -252,13 +252,14 @@ func (a *App) unlock(then func()) {
 		return
 	}
 	if p, ok := a.cmdPassphrase(); ok {
-		if k, err := crypt.Load(a.keyPath, p); err == nil {
+		k, err := crypt.Load(a.keyPath, p)
+		if err == nil {
 			a.st.Key = k
 			a.rescan()
 			then()
 			return
 		}
-		a.fail(errors.New("passphrase_command: wrong passphrase"))
+		a.fail(fmt.Errorf("passphrase_command: %v", err)) // then ask
 	}
 	a.push(&inputView{label: "Passphrase", hidden: true, done: func(p string) {
 		a.pop()
