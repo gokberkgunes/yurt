@@ -952,21 +952,28 @@ func (v *browserView) Key(a *App, k string) {
 			a.unlock(func() { add("E") })
 			return
 		}
-		if s := secrets(a, ts); len(s) > 0 {
-			look := "look"
-			if len(s) == 1 {
-				look = "looks"
+		plain := func() {
+			if s := secrets(a, ts); len(s) > 0 {
+				look := "look"
+				if len(s) == 1 {
+					look = "looks"
+				}
+				a.push(&confirmView{
+					lines: []string{fmt.Sprintf("%d %s secret: %s", len(s), look, strings.Join(s, ", ")), "Add without encryption? e encrypts instead. [y/e/n]"},
+					keys: map[string]func(){
+						"y": func() { a.pop(); add("a") },
+						"e": func() { a.pop(); addEnc() },
+					},
+				})
+				return
 			}
-			a.push(&confirmView{
-				lines: []string{fmt.Sprintf("%d %s secret: %s", len(s), look, strings.Join(s, ", ")), "Add without encryption? e encrypts instead. [y/e/n]"},
-				keys: map[string]func(){
-					"y": func() { a.pop(); add("a") },
-					"e": func() { a.pop(); addEnc() },
-				},
-			})
+			add("a")
+		}
+		if a.st.VaultLocked() { // know what's in the vault before adding
+			a.unlock(plain)
 			return
 		}
-		add("a")
+		plain()
 	case "d":
 		ts := v.targets(p)
 		var es []state.Entry

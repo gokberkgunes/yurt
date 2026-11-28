@@ -24,6 +24,16 @@ type vfile struct {
 
 var errLocked = errors.New("locked")
 
+// VaultLocked reports whether a vault exists but can't be read yet, so
+// its files are unknown.
+func (s *Store) VaultLocked() bool {
+	if s.vault != nil || s.VaultPath == "" {
+		return false
+	}
+	_, err := os.Stat(s.VaultPath)
+	return err == nil
+}
+
 // loadVault reads the vault, if the key is unlocked. A missing vault is
 // empty.
 func (s *Store) loadVault() error {

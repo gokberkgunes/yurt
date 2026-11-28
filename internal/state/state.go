@@ -364,6 +364,9 @@ func (s *Store) Add(local string, enc bool, managed map[string]Entry) (int, erro
 	if enc && s.Key == nil {
 		return 0, errors.New("locked")
 	}
+	if s.VaultLocked() { // its files are unknown: one could go in twice, in plain
+		return 0, errors.New("vault locked: unlock first")
+	}
 	files, err := s.Files(local, managed)
 	n := 0
 	for _, f := range files {

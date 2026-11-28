@@ -333,3 +333,21 @@ func TestVault(t *testing.T) {
 		t.Fatalf("after remove: %+v", es)
 	}
 }
+
+func TestNoPlainAddWhileVaultLocked(t *testing.T) {
+	s, home := setup(t)
+	k, _ := crypt.Generate(filepath.Join(home, "key.age"), "pw")
+	s.Key, s.VaultPath = k, filepath.Join(home, "vault.age")
+	f := filepath.Join(home, ".config", "app", "api.conf")
+	write(t, f, "secret\n", time.Now())
+	s.Scan(true)
+	s.AddVault(filepath.Dir(f), nil)
+	s.Key = nil
+	s.Scan(true)
+	if n, err := s.Add(filepath.Dir(f), false, nil); err == nil || n != 0 {
+		t.Fatal("added while the vault is locked", n)
+	}
+	if ents, _ := os.ReadDir(s.M.Repo); len(ents) != 0 {
+		t.Fatal("plain copy in the repo")
+	}
+}
