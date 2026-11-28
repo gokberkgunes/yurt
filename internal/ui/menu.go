@@ -144,25 +144,45 @@ func (a *App) editConfig() {
 	}
 }
 
-// ignorePattern is the config pattern for one local path.
+// ignorePattern is the config pattern for one local path. Glob
+// characters in names are escaped, so it matches only that path.
 func (a *App) ignorePattern(p string, dir bool) string {
 	pat := p
 	if rel, ok := paths.Under(a.st.M.Home, p); ok {
 		pat = "~/" + rel
 	}
-	if dir {
-		pat += "/"
+	var b strings.Builder
+	for _, r := range pat {
+		if strings.ContainsRune(`*?[\`, r) {
+			b.WriteByte('\\')
+		}
+		b.WriteRune(r)
 	}
-	return pat
+	if dir {
+		b.WriteString("/")
+	}
+	return b.String()
 }
 
-// toggleIgnore adds each path to the ignore list, or takes it out if it
-// is already there.
+// toggleIgnore ignores each path, or stops ignoring it. Something ignored
+// by another line (a glob, a parent folder) gets a ! exception instead.
 func (a *App) toggleIgnore(ps []string) {
 	for _, p := range ps {
 		fi, err := os.Stat(p)
-		pat := a.ignorePattern(p, err == nil && fi.IsDir())
-		if err := config.SetIgnore(a.cfgPath, pat, !a.conf().HasIgnore(pat)); err != nil {
+		dir := err == nil && fi.IsDir()
+		pat := a.ignorePattern(p, dir)
+		c := a.conf()
+		switch {
+		case c.HasIgnore(pat): // our line: take it out
+			err = config.SetIgnore(a.cfgPath, pat, false)
+		case c.HasIgnore("!" + pat): // our exception: take it out, ignored again
+			err = config.SetIgnore(a.cfgPath, "!"+pat, false)
+		case a.st.Ignore.Match(a.st.IgnoreRel(p), dir): // ignored by another line
+			err = config.SetIgnore(a.cfgPath, "!"+pat, true)
+		default:
+			err = config.SetIgnore(a.cfgPath, pat, true)
+		}
+		if err != nil {
 			a.fail(err)
 			return
 		}

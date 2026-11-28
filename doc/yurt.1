@@ -102,6 +102,9 @@ Unselect all (browser).
 .TP
 .B i
 Ignore, or unignore if already ignored.
+If another line ignores it (a glob or a parent folder), a
+.B !
+exception is written instead.
 Writes a line under
 .B [ignore]
 in the config: home paths as
