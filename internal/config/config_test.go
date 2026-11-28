@@ -46,6 +46,11 @@ func TestLoad(t *testing.T) {
 	if c, err := Load(p); err != nil || c.PassphraseCommand != "secret-tool lookup service yurt" {
 		t.Fatal(c, err)
 	}
+	// A section after [ignore] ends it; a pattern may start with [.
+	os.WriteFile(p, []byte("[ignore]\n[Dd]ownloads/\n[sync]\ntrust_mtime = true\n"), 0o600)
+	if c, err := Load(p); err != nil || !c.TrustMtime || len(c.Ignore) != 1 || c.Ignore[0] != "[Dd]ownloads/" {
+		t.Fatal(c, err)
+	}
 	os.WriteFile(p, []byte("hints = yes\n"), 0o600)
 	if _, err := Load(p); err == nil {
 		t.Fatal("bad hints accepted")

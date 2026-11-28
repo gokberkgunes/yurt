@@ -57,10 +57,9 @@ func Load(path string) (Config, error) {
 			inIgnore = true
 			continue
 		case line == "[sync]" || line == "[browser]":
+			inIgnore = false
 			continue
-		case strings.HasPrefix(line, "["):
-			return c, bad(line)
-		case inIgnore:
+		case inIgnore: // before the [ check: a pattern may start with [a-z]
 			p, ok := value(line)
 			if !ok {
 				return c, bad(line)
@@ -69,6 +68,8 @@ func Load(path string) (Config, error) {
 				c.Ignore = append(c.Ignore, p)
 			}
 			continue
+		case strings.HasPrefix(line, "["):
+			return c, bad(line)
 		}
 		k, v, ok := strings.Cut(line, "=")
 		if !ok {
