@@ -573,6 +573,8 @@ func (v *browserView) list(a *App, dir string) ([]os.DirEntry, error) {
 		case !v.showIgn && !isAdded(p) && !holds(p, e) && a.st.Ignore.Hides(a.st.IgnoreRel(p), e.IsDir()):
 			// ignored, and neither tracked nor holding tracked files
 		case !v.showAdded && !e.IsDir() && isAdded(p):
+		case !v.showAdded && holds(p, e) && v.nothingIn(a, p):
+			// a folder whose files are all added: nothing left to add
 		case v.hideDot && strings.HasPrefix(e.Name(), "."):
 		case v.only != nil && !v.only[p]:
 		default:
@@ -587,6 +589,13 @@ func (v *browserView) list(a *App, dir string) ([]os.DirEntry, error) {
 		return ents[i].Name() < ents[j].Name()
 	})
 	return ents, err
+}
+
+// nothingIn reports whether dir would list nothing. list only looks into
+// folders that hold tracked files, so this stays cheap.
+func (v *browserView) nothingIn(a *App, dir string) bool {
+	sub, err := v.list(a, dir)
+	return err == nil && len(sub) == 0
 }
 
 // open shows dir with sel selected. In the same folder, the cursor stays
