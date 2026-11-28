@@ -404,11 +404,19 @@ func (s *Store) Files(local string, managed map[string]Entry) ([]string, error) 
 		}
 		return []string{local}, nil
 	}
+	// Walk the real folder if local is a link to one, but name the files
+	// by the path the user sees.
+	root, err := filepath.EvalSymlinks(local)
+	if err != nil {
+		root = local
+	}
 	var out []string
-	filepath.WalkDir(local, func(p string, d fs.DirEntry, err error) error {
+	filepath.WalkDir(root, func(rp string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return nil
 		}
+		rel, _ := filepath.Rel(root, rp)
+		p := filepath.Join(local, rel)
 		if _, in := paths.Under(s.M.Repo, p); in {
 			return filepath.SkipDir
 		}
@@ -418,7 +426,7 @@ func (s *Store) Files(local string, managed map[string]Entry) ([]string, error) 
 			}
 			return nil
 		}
-		if _, ok := managed[p]; !ok && !d.IsDir() && isFile(p, d) {
+		if _, ok := managed[p]; !ok && !d.IsDir() && isFile(rp, d) {
 			out = append(out, p)
 		}
 		return nil

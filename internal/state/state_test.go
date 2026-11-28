@@ -351,3 +351,15 @@ func TestNoPlainAddWhileVaultLocked(t *testing.T) {
 		t.Fatal("plain copy in the repo")
 	}
 }
+
+func TestAddLinkedFolder(t *testing.T) {
+	s, home := setup(t)
+	write(t, filepath.Join(home, "stow", "nvim", "init.lua"), "x\n", time.Now())
+	os.MkdirAll(filepath.Join(home, ".config"), 0o755)
+	link := filepath.Join(home, ".config", "nvim")
+	os.Symlink(filepath.Join(home, "stow", "nvim"), link)
+	files, err := s.Files(link, nil)
+	if err != nil || len(files) != 1 || files[0] != filepath.Join(link, "init.lua") {
+		t.Fatal(files, err)
+	}
+}

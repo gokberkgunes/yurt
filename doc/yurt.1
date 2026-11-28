@@ -48,6 +48,8 @@ and the repo path on the right.
 .TP
 .B Browser
 Your files on the left, a preview on the right.
+Symlinks show as what they point to; a linked folder opens and adds
+like a folder, and writes go through the link.
 .TP
 .B Review
 One change at a time, with a word diff.
@@ -376,7 +378,7 @@ Any number of folders.
 .TP
 .B !pattern
 An exception: never ignored, nor anything inside it.
-Folders on the way to it stay visible in the browser.
+With a path, folders on the way to it stay visible in the browser.
 Line order does not matter.
 .SH ENCRYPTION SCREEN
 .TP

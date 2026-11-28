@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
@@ -569,6 +570,11 @@ func (v *browserView) list(a *App, dir string) ([]os.DirEntry, error) {
 	kept := ents[:0]
 	for _, e := range ents {
 		p := filepath.Join(dir, e.Name())
+		if e.Type()&os.ModeSymlink != 0 { // a link shows as what it points to (stow)
+			if fi, err := os.Stat(p); err == nil {
+				e = fs.FileInfoToDirEntry(fi)
+			}
+		}
 		switch {
 		case !v.showIgn && !isAdded(p) && !holds(p, e) && a.st.Ignore.Hides(a.st.IgnoreRel(p), e.IsDir()):
 			// ignored, and neither tracked nor holding tracked files
