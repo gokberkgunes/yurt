@@ -3,6 +3,7 @@ package diff
 
 import (
 	"bytes"
+	"fmt"
 	"strings"
 	"unicode"
 )
@@ -170,17 +171,15 @@ func Words(repo, local string) []Row {
 		}
 	}
 	var rows []Row
-	gap := false
 	for i := 0; i < len(ops); {
 		if !show[i] {
-			if !gap {
-				rows = append(rows, Row{{"...", Gap}})
-				gap = true
+			n := 0
+			for ; i < len(ops) && !show[i]; i++ {
+				n++
 			}
-			i++
+			rows = append(rows, Row{{fmt.Sprintf("@@ %d unchanged lines @@", n), Gap}})
 			continue
 		}
-		gap = false
 		if ops[i].kind == Eq {
 			rows = append(rows, Row{{ops[i].text, Eq}})
 			i++

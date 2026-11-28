@@ -236,6 +236,15 @@ Opens in the browser, showing only those files and their folders.
 .TP
 .B Diff
 Green is local, red is repo.
+Lines start with
+.B +
+(only local),
+.B \-
+(only repo) or
+.B \(ti
+(changed in place; the changed words are colored).
+.B "@@ 12 unchanged lines @@"
+stands for lines left out.
 .TP
 .B Browser
 Green added, yellow changed, magenta encrypted, blue folder,

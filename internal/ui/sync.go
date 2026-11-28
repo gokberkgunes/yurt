@@ -77,15 +77,71 @@ func pieceStyle(k diff.Kind, text string) term.Style {
 	return term.Plain
 }
 
-// wrap turns diff rows into screen lines no wider than w.
+// mark is a row's git-like prefix: + only local, - only repo, ~ changed
+// in place, blank for the same on both sides.
+func mark(r diff.Row) term.Seg {
+	local, repo, same := false, false, false
+	for _, p := range r {
+		local = local || p.Kind == diff.Local
+		repo = repo || p.Kind == diff.Repo
+		same = same || (p.Kind == diff.Eq && strings.TrimSpace(p.Text) != "")
+		if p.Kind == diff.Gap {
+			return term.Seg{}
+		}
+	}
+	switch {
+	case (local || repo) && (same || local && repo): // part kept, part changed
+		return term.Seg{Text: "~ ", St: sYellow}
+	case local:
+		return term.Seg{Text: "+ ", St: sGreen}
+	case repo:
+		return term.Seg{Text: "- ", St: sRed}
+	}
+	return term.Seg{Text: "  ", St: term.Plain}
+}
+
+// split turns a changed row that keeps nothing in common into a - row and
+// a + row, like git, instead of one mixed row.
+func split(rows []diff.Row) []diff.Row {
+	var out []diff.Row
+	for _, r := range rows {
+		var repo, local diff.Row
+		mixed := true
+		for _, p := range r {
+			switch p.Kind {
+			case diff.Repo:
+				repo = append(repo, p)
+			case diff.Local:
+				local = append(local, p)
+			case diff.Eq:
+				if strings.TrimSpace(p.Text) != "" {
+					mixed = false
+				}
+				repo, local = append(repo, p), append(local, p)
+			default:
+				mixed = false
+			}
+		}
+		if mixed && len(repo) > 0 && len(local) > 0 {
+			out = append(out, repo, local)
+		} else {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+// wrap turns diff rows into screen lines no wider than w, each with its
+// mark; wrapped parts are indented under it.
 func wrap(rows []diff.Row, w int) []term.Line {
-	if w < 1 {
-		w = 1
+	if w < 3 {
+		w = 3
 	}
 	var out []term.Line
-	for _, r := range rows {
-		var cur term.Line
-		n := 0
+	for _, r := range split(rows) {
+		m := mark(r)
+		cur := term.Line{m}
+		n := len(m.Text)
 		for _, p := range r {
 			txt := term.Clean(p.Text)
 			st := pieceStyle(p.Kind, p.Text)
@@ -93,8 +149,8 @@ func wrap(rows []diff.Row, w int) []term.Line {
 				room := w - n
 				if room == 0 {
 					out = append(out, cur)
-					cur, n = nil, 0
-					room = w
+					cur, n = term.Line{{Text: "  ", St: term.Plain}}, 2
+					room = w - 2
 				}
 				part := txt
 				if utf8.RuneCountInString(part) > room {
