@@ -42,6 +42,10 @@ func TestLoad(t *testing.T) {
 	if c, err := Load(p); err != nil || !c.ShowAdded || !c.ShowIgnored || c.ShowDotfiles {
 		t.Fatal(c, err)
 	}
+	os.WriteFile(p, []byte("passphrase_command = secret-tool lookup service yurt\n"), 0o600)
+	if c, err := Load(p); err != nil || c.PassphraseCommand != "secret-tool lookup service yurt" {
+		t.Fatal(c, err)
+	}
 	os.WriteFile(p, []byte("hints = yes\n"), 0o600)
 	if _, err := Load(p); err == nil {
 		t.Fatal("bad hints accepted")

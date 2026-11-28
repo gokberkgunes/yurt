@@ -292,6 +292,12 @@ A bad config stops yurt before it starts.
 .BI hints " = true"
 .B false
 hides the key hints on the bottom line.
+.TP
+.BI passphrase_command " ="
+A command that prints the key passphrase, so you are not asked.
+If it fails or prints the wrong one, you are asked as usual.
+For KeePassXC with Secret Service on:
+.BR "secret-tool lookup service yurt" .
 .PP
 Under
 .BR [browser] :

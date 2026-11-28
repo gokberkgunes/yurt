@@ -1,4 +1,7 @@
 hints = true
+# command that prints the key passphrase; empty asks you.
+# keepassxc: secret-tool lookup service yurt
+passphrase_command =
 
 [browser]
 # options: filter search

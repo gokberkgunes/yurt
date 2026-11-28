@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 
 	"yurt/internal/config"
 	"yurt/internal/crypt"
@@ -250,6 +251,15 @@ func (a *App) unlock(then func()) {
 		})
 		return
 	}
+	if p, ok := a.cmdPassphrase(); ok {
+		if k, err := crypt.Load(a.keyPath, p); err == nil {
+			a.st.Key = k
+			a.rescan()
+			then()
+			return
+		}
+		a.fail(errors.New("passphrase_command: wrong passphrase"))
+	}
 	a.push(&inputView{label: "Passphrase", hidden: true, done: func(p string) {
 		a.pop()
 		k, err := crypt.Load(a.keyPath, p)
@@ -261,6 +271,18 @@ func (a *App) unlock(then func()) {
 		a.rescan()
 		then()
 	}})
+}
+
+// cmdPassphrase runs passphrase_command, if set. ok is false when it is
+// unset, fails or prints nothing; then the user is asked.
+func (a *App) cmdPassphrase() (string, bool) {
+	cmd := a.conf().PassphraseCommand
+	if cmd == "" {
+		return "", false
+	}
+	out, err := exec.Command("sh", "-c", cmd).Output()
+	p := strings.TrimRight(string(out), "\r\n")
+	return p, err == nil && p != ""
 }
 
 func (a *App) newKey(then func()) {

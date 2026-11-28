@@ -20,6 +20,8 @@ type Config struct {
 	TrustMtime bool     // sync skips files with the same time (and size)
 	MtimeFrom  string   // same content, different times: copy from repo, local or none
 	SearchMode string   // what / does in the browser: filter or search
+	// PassphraseCommand prints the key passphrase; empty asks the user.
+	PassphraseCommand string
 	// How the browser starts; za, zi and zh still toggle them.
 	ShowAdded    bool
 	ShowIgnored  bool
@@ -91,6 +93,8 @@ func Load(path string) (Config, error) {
 				return c, bad(k)
 			}
 			c.MtimeFrom = v
+		case "passphrase_command":
+			c.PassphraseCommand = v
 		case "search_mode":
 			if v != "filter" && v != "search" {
 				return c, bad(k)
