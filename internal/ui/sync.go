@@ -54,8 +54,8 @@ func (v *diffView) header(a *App) []term.Line {
 		return append(out, term.Text(" "+v.note, sRed), nil, append(term.Line{{Text: " ", St: term.Plain}}, keys...))
 	}
 	return append(out,
-		term.Line{{Text: " local ", St: sGreen}, {Text: v.e.LocalMod.Format(timeFmt), St: term.Plain}},
-		term.Line{{Text: " repo  ", St: sRed}, {Text: v.e.RepoMod.Format(timeFmt), St: term.Plain}},
+		term.Line{{Text: " --- repo  ", St: sDel}, {Text: v.e.RepoMod.Format(timeFmt), St: term.Plain}},
+		term.Line{{Text: " +++ local ", St: sAdd}, {Text: v.e.LocalMod.Format(timeFmt), St: term.Plain}},
 		nil)
 }
 
