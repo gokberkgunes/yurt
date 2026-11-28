@@ -65,12 +65,12 @@ func pieceStyle(k diff.Kind, text string) term.Style {
 		if strings.TrimFunc(text, unicode.IsSpace) == "" {
 			return term.Style{FG: -1, BG: cGreen}
 		}
-		return sGreen
+		return sAdd
 	case diff.Repo:
 		if strings.TrimFunc(text, unicode.IsSpace) == "" {
 			return term.Style{FG: -1, BG: cRed}
 		}
-		return sRed
+		return sDel
 	case diff.Gap:
 		return sDim
 	}
@@ -91,11 +91,11 @@ func mark(r diff.Row) term.Seg {
 	}
 	switch {
 	case (local || repo) && (same || local && repo): // part kept, part changed
-		return term.Seg{Text: "~ ", St: sYellow}
+		return term.Seg{Text: "~ ", St: term.Plain}
 	case local:
-		return term.Seg{Text: "+ ", St: sGreen}
+		return term.Seg{Text: "+ ", St: sAdd}
 	case repo:
-		return term.Seg{Text: "- ", St: sRed}
+		return term.Seg{Text: "- ", St: sDel}
 	}
 	return term.Seg{Text: "  ", St: term.Plain}
 }

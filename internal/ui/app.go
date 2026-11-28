@@ -16,14 +16,15 @@ import (
 	"yurt/internal/term"
 )
 
-// Colors (256-color palette).
+// Colors. 0-15 are the terminal theme's own colors, so yurt matches
+// git, lf and the rest of the terminal.
 const (
-	cGreen   = 77
-	cRed     = 203
-	cYellow  = 221
-	cBlue    = 75
-	cMagenta = 170
-	cScary   = 52 // system mode background
+	cGreen   = 2
+	cRed     = 1
+	cYellow  = 3
+	cBlue    = 4
+	cMagenta = 5
+	cScary   = 52 // system mode background (256-color dark red)
 )
 
 var (
@@ -34,6 +35,8 @@ var (
 	sYellow  = term.Style{FG: cYellow, BG: -1}
 	sBlue    = term.Style{FG: cBlue, BG: -1, Bold: true}
 	sMagenta = term.Style{FG: cMagenta, BG: -1}
+	sAdd     = term.Style{FG: cGreen, BG: -1}               // diff: local
+	sDel     = term.Style{FG: cRed, BG: -1}                 // diff: repo
 	sEnc     = term.Style{FG: cMagenta, BG: -1, Bold: true} // tracked, encrypted
 	sChanged = term.Style{FG: cYellow, BG: -1, Bold: true}  // tracked, changed
 )
