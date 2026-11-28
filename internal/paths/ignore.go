@@ -87,12 +87,14 @@ func (ig Ignore) Hides(rel string, isDir bool) bool {
 	return ig.Match(rel, isDir) && !(isDir && ig.mayHold(rel))
 }
 
-// mayHold reports whether an exception could match something inside dir.
+// mayHold reports whether an exception with a path could match something
+// inside dir. Exceptions without a path (!name) don't count: they would
+// keep every ignored folder open.
 func (ig Ignore) mayHold(rel string) bool {
 	abs := strings.HasPrefix(rel, "/")
 	segs := strings.Split(strings.Trim(rel, "/"), "/")
 	for _, p := range ig.pats {
-		if p.neg && (!p.anchored || (p.abs == abs && prefix(p.segs, segs))) {
+		if p.neg && p.anchored && p.abs == abs && prefix(p.segs, segs) {
 			return true
 		}
 	}

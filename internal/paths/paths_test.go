@@ -88,3 +88,13 @@ func TestIgnoreExceptions(t *testing.T) {
 		}
 	}
 }
+
+func TestNameExceptionKeepsFoldersHidden(t *testing.T) {
+	ig := NewIgnore([]string{".cache/", "!keep.db"})
+	if !ig.Hides(".cache", true) {
+		t.Fatal("!keep.db opened .cache")
+	}
+	if ig.Match("x/keep.db", false) {
+		t.Fatal("keep.db ignored")
+	}
+}
