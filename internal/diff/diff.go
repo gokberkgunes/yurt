@@ -215,6 +215,7 @@ func block(del, ins []string) []Row {
 	if ops == nil {
 		return append(block(del, nil), block(nil, ins)...)
 	}
+	ops = compact(ops)
 	var rows []Row
 	var cur Row
 	for _, o := range ops {
@@ -235,4 +236,102 @@ func block(del, ins []string) []Row {
 		rows = append(rows, cur)
 	}
 	return rows
+}
+
+// compact joins changes split by equal text that could sit on either side
+// of them, as git does: in ".local/etc/ssh" against ".config/ssh", the "/"
+// kept may be either one, so "local/etc" goes as one piece. Each stretch
+// of changes then shows removed text before added text.
+func compact(ops []op) []op {
+	var a, b []string
+	var da, db []bool
+	for _, o := range ops {
+		if o.kind != Local {
+			a, da = append(a, o.text), append(da, o.kind == Repo)
+		}
+		if o.kind != Repo {
+			b, db = append(b, o.text), append(db, o.kind == Local)
+		}
+	}
+	slide(a, da)
+	slide(b, db)
+	var out []op
+	i, j := 0, 0
+	for i < len(a) || j < len(b) {
+		for ; i < len(a) && da[i]; i++ {
+			out = append(out, op{Repo, a[i]})
+		}
+		for ; j < len(b) && db[j]; j++ {
+			out = append(out, op{Local, b[j]})
+		}
+		if i < len(a) && j < len(b) {
+			out = append(out, op{Eq, a[i]})
+			i++
+			j++
+		}
+	}
+	return out
+}
+
+// slide moves each run of changed tokens over equal tokens when that makes
+// it touch the run before or after it. The tokens it moves over are the
+// same text, so the other side still lines up.
+func slide(t []string, ch []bool) {
+	n := len(t)
+	// Moving runs up, onto the run before.
+	prev := -1 // last changed token
+	for s := 0; s < n; {
+		if !ch[s] {
+			s++
+			continue
+		}
+		e := s
+		for e < n && ch[e] {
+			e++
+		}
+		k := 0
+		for s-k-1 > prev && t[s-k-1] == t[e-k-1] && t[s-k-1] != "\n" {
+			k++
+		}
+		if prev >= 0 && s-k-1 == prev {
+			move(ch, s, e, -k)
+			prev = e - k - 1
+		} else {
+			prev = e - 1
+		}
+		s = e
+	}
+	// Moving runs down, onto the run after.
+	next := n
+	for e := n; e > 0; {
+		if !ch[e-1] {
+			e--
+			continue
+		}
+		s := e
+		for s > 0 && ch[s-1] {
+			s--
+		}
+		k := 0
+		for e+k < next && t[e+k] == t[s+k] && t[e+k] != "\n" {
+			k++
+		}
+		if next < n && e+k == next {
+			move(ch, s, e, k)
+			next = s + k
+		} else {
+			next = s
+		}
+		e = s
+	}
+}
+
+// move shifts the changed run ch[s:e] by k tokens.
+func move(ch []bool, s, e, k int) {
+	for i := s; i < e; i++ {
+		ch[i] = false
+	}
+	for i := s + k; i < e+k; i++ {
+		ch[i] = true
+	}
 }

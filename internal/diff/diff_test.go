@@ -81,3 +81,17 @@ func TestMyersRandom(t *testing.T) {
 		t.Errorf("lcs = %d, want 4", eq)
 	}
 }
+
+func TestCompact(t *testing.T) {
+	for _, c := range []struct{ a, b, want string }{
+		{"x = /home/gg/.local/etc/ssh/config\n", "x = /home/gg/.config/ssh/config\n",
+			"x = /home/gg/.[-local/etc-]{+config+}/ssh/config\n"},
+		{"a.b.c.d\n", "a.d\n", "a.[-b.c.-]d\n"},
+		{"a.d\n", "a.b.c.d\n", "a.{+b.c.+}d\n"},
+		{"font = Iosevka 12\n", "font = Iosevka Term 13\n", "font = Iosevka [-12-]{+Term 13+}\n"},
+	} {
+		if got := flat(Words(c.a, c.b)); got != c.want {
+			t.Errorf("got %q want %q", got, c.want)
+		}
+	}
+}
