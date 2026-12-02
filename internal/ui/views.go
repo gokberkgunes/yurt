@@ -72,7 +72,7 @@ func (c *cursor) fix(n, h int) {
 	}
 }
 
-// rows draws a list of lines with the cursor row reversed.
+// rows highlights the cursor row, preserving the background of marked cells.
 func (c *cursor) rows(items []term.Line, h int) []term.Line {
 	c.n = len(items)
 	c.fix(len(items), h)
@@ -82,7 +82,9 @@ func (c *cursor) rows(items []term.Line, h int) []term.Line {
 		if i == c.sel && !unfocused {
 			l = append(term.Line(nil), l...)
 			for j := range l {
-				l[j].St.BG = cSel
+				if l[j].St.BG < 0 {
+					l[j].St.BG = cSel
+				}
 			}
 		}
 		out = append(out, l)
