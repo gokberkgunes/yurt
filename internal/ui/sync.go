@@ -46,17 +46,15 @@ func newDiffView(a *App, e state.Entry, run *syncRun) *diffView {
 
 const timeFmt = "2006-01-02 15:04"
 
-func (v *diffView) header(a *App) []term.Line {
-	var out []term.Line
+func (v *diffView) header() []term.Line {
 	if v.e.Status == state.Missing {
-		// Always shown, hints or not: a wrong key here loses a file.
-		keys := hintLine([]string{"r: restore", "R: restore all missing", "d: delete from repo", "n: skip", "esc: stop"})
-		return append(out, term.Text(" "+v.note, sRed), nil, append(term.Line{{Text: " ", St: term.Plain}}, keys...))
+		return []term.Line{term.Text(" "+v.note, sRed)}
 	}
-	return append(out,
-		term.Line{{Text: " --- repo  ", St: sDel}, {Text: v.e.RepoMod.Format(timeFmt), St: term.Plain}},
-		term.Line{{Text: " +++ local ", St: sAdd}, {Text: v.e.LocalMod.Format(timeFmt), St: term.Plain}},
-		nil)
+	return []term.Line{
+		{{Text: " --- repo  ", St: sDel}, {Text: v.e.RepoMod.Format(timeFmt), St: term.Plain}},
+		{{Text: " +++ local ", St: sAdd}, {Text: v.e.LocalMod.Format(timeFmt), St: term.Plain}},
+		nil,
+	}
 }
 
 func pieceStyle(k diff.Kind, text string) term.Style {
@@ -174,7 +172,7 @@ func (v *diffView) body(w int) []term.Line {
 }
 
 func (v *diffView) Draw(a *App, w, h int) []term.Line {
-	top := v.header(a)
+	top := v.header()
 	body := v.body(w - 3)
 	for i, l := range body {
 		body[i] = append(term.Line{{Text: " ", St: term.Plain}}, l...)
@@ -196,7 +194,7 @@ func (v *diffView) Hints(a *App) []string {
 		return []string{"j/k: scroll", "h: back"}
 	}
 	if v.e.Status == state.Missing {
-		return nil // the keys are on the screen
+		return []string{"r: restore", "R: restore all missing", "d: delete from repo", "n: skip", "esc: stop"}
 	}
 	return []string{"y: newer wins", "l: keep local", "r: keep repo", "e: edit", "n: skip", "esc: stop"}
 }
