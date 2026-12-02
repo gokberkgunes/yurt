@@ -196,7 +196,7 @@ func (v *diffView) Hints(a *App) []string {
 	if v.e.Status == state.Missing {
 		return []string{"r: restore", "R: restore all missing", "d: delete from repo", "n: skip", "esc: stop"}
 	}
-	return []string{"y: newer wins", "l: keep local", "r: keep repo", "e: edit", "n: skip", "esc: stop"}
+	return []string{"l: keep local", "r: keep repo", "e: edit", "n: skip", "esc: stop"}
 }
 
 func (v *diffView) Key(a *App, k string) {
@@ -268,13 +268,6 @@ func (a *App) runSync(queue []state.Entry) {
 	(&syncRun{queue: queue}).show(a)
 }
 
-// newerSide reports whether local should win: the newer side, or local
-// when neither is newer.
-func newerSide(e state.Entry) bool {
-	local, ok := state.Newer(e)
-	return local || !ok
-}
-
 func (r *syncRun) do(err error) {
 	if err != nil {
 		r.fail++
@@ -314,15 +307,6 @@ func (r *syncRun) next(a *App) {
 func (r *syncRun) key(a *App, e state.Entry, k string) {
 	missing := e.Status == state.Missing
 	switch k {
-	case "y":
-		if missing {
-			return // y must never delete: d does
-		}
-		if newerSide(e) {
-			r.do(a.st.UseLocal(e))
-		} else {
-			r.do(a.st.UseRepo(e))
-		}
 	case "l":
 		if missing {
 			return

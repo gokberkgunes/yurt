@@ -327,17 +327,6 @@ func (s *Store) UseBoth(e Entry, data []byte) error {
 	return s.putRepo(e, data, info.Mode, now)
 }
 
-// Newer picks the newer side. ok is false when both have the same time.
-func Newer(e Entry) (local, ok bool) {
-	switch e.Status {
-	case LocalNewer:
-		return true, true
-	case RepoNewer:
-		return false, true
-	}
-	return false, false
-}
-
 // Remove deletes a file from the repo (never the local file).
 func (s *Store) Remove(e Entry) error {
 	if e.Vault {
