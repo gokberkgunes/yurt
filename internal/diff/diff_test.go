@@ -95,3 +95,15 @@ func TestCompact(t *testing.T) {
 		}
 	}
 }
+
+func TestLines(t *testing.T) {
+	var b strings.Builder
+	for _, l := range Lines("a\ny = 1\nold\nb\n", "a\ny = 2\nb\nnew\n") {
+		b.WriteString(map[Kind]string{Eq: " ", Repo: "-", Local: "+", Gap: ""}[l.Kind])
+		b.WriteString(flat([]Row{l.Row}))
+	}
+	want := " a\n-y = [-1-]\n-[-old-]\n+y = {+2+}\n b\n+{+new+}\n"
+	if b.String() != want {
+		t.Errorf("got %q want %q", b.String(), want)
+	}
+}

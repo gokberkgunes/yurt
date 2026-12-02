@@ -147,9 +147,38 @@ func Binary(b []byte) bool { return bytes.IndexByte(b, 0) >= 0 }
 
 const context = 3
 
-// Words diffs repo against local. Unchanged lines far from changes are
-// replaced by a Gap row.
+// Line is one row of a line diff, with its side: Repo (old), Local (new),
+// Eq (both) or Gap.
+type Line struct {
+	Kind Kind
+	Row  Row
+}
+
+// Words diffs repo against local, one row per line with changed words
+// colored in place. Unchanged lines far from changes are replaced by a Gap
+// row.
 func Words(repo, local string) []Row {
+	var rows []Row
+	for _, l := range walk(repo, local, func(del, ins []string) []Line {
+		var out []Line
+		for _, r := range block(del, ins) {
+			out = append(out, Line{Eq, r})
+		}
+		return out
+	}) {
+		rows = append(rows, l.Row)
+	}
+	return rows
+}
+
+// Lines diffs repo against local like Words, but a changed line shows as
+// its old version and its new version, with the changed words in each.
+func Lines(repo, local string) []Line {
+	return walk(repo, local, sides)
+}
+
+// walk diffs lines and hands each block of changed lines to blk.
+func walk(repo, local string, blk func(del, ins []string) []Line) []Line {
 	a, b := lines(repo), lines(local)
 	ops := myers(a, b)
 	if ops == nil {
@@ -170,18 +199,18 @@ func Words(repo, local string) []Row {
 			}
 		}
 	}
-	var rows []Row
+	var rows []Line
 	for i := 0; i < len(ops); {
 		if !show[i] {
 			n := 0
 			for ; i < len(ops) && !show[i]; i++ {
 				n++
 			}
-			rows = append(rows, Row{{fmt.Sprintf("@@ %d unchanged lines @@", n), Gap}})
+			rows = append(rows, Line{Gap, Row{{fmt.Sprintf("@@ %d unchanged lines @@", n), Gap}}})
 			continue
 		}
 		if ops[i].kind == Eq {
-			rows = append(rows, Row{{ops[i].text, Eq}})
+			rows = append(rows, Line{Eq, Row{{ops[i].text, Eq}}})
 			i++
 			continue
 		}
@@ -195,9 +224,47 @@ func Words(repo, local string) []Row {
 			}
 			i++
 		}
-		rows = append(rows, block(del, ins)...)
+		rows = append(rows, blk(del, ins)...)
 	}
 	return rows
+}
+
+// sides makes the old lines, then the new ones, each with its changed
+// words marked.
+func sides(del, ins []string) []Line {
+	var ops []op
+	if len(del) > 0 && len(ins) > 0 {
+		ops = myers(words(strings.Join(del, "\n")), words(strings.Join(ins, "\n")))
+	}
+	if ops == nil { // all new, all gone, or too different
+		var out []Line
+		for _, l := range del {
+			out = append(out, Line{Repo, Row{{l, Repo}}})
+		}
+		for _, l := range ins {
+			out = append(out, Line{Local, Row{{l, Local}}})
+		}
+		return out
+	}
+	ops = compact(ops)
+	side := func(k Kind) []Line {
+		out := []Line{{k, nil}}
+		for _, o := range ops {
+			if o.kind != Eq && o.kind != k {
+				continue
+			}
+			cur := &out[len(out)-1].Row
+			if o.text == "\n" {
+				out = append(out, Line{k, nil})
+			} else if n := len(*cur); n > 0 && (*cur)[n-1].Kind == o.kind {
+				(*cur)[n-1].Text += o.text
+			} else {
+				*cur = append(*cur, Piece{o.text, o.kind})
+			}
+		}
+		return out
+	}
+	return append(side(Repo), side(Local)...)
 }
 
 func block(del, ins []string) []Row {

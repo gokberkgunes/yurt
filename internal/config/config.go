@@ -20,6 +20,7 @@ type Config struct {
 	TrustMtime bool     // sync skips files with the same time (and size)
 	MtimeFrom  string   // same content, different times: copy from repo, local or none
 	SearchMode string   // what / does in the browser: filter or search
+	DiffMode   string   // changed lines: line (- and + lines) or word (one line)
 	// PassphraseCommand prints the key passphrase; empty asks the user.
 	PassphraseCommand string
 	// How the browser starts; za, zi and zh still toggle them.
@@ -30,7 +31,7 @@ type Config struct {
 
 // Default settings.
 func Default() Config {
-	return Config{Hints: true, MtimeFrom: "repo", SearchMode: "filter", ShowDotfiles: true}
+	return Config{Hints: true, MtimeFrom: "repo", SearchMode: "filter", DiffMode: "line", ShowDotfiles: true}
 }
 
 // Load reads the config file. A missing file means defaults.
@@ -94,6 +95,11 @@ func Load(path string) (Config, error) {
 				return c, bad(k)
 			}
 			c.MtimeFrom = v
+		case "diff_mode":
+			if v != "line" && v != "word" {
+				return c, bad(k)
+			}
+			c.DiffMode = v
 		case "passphrase_command":
 			c.PassphraseCommand = v
 		case "search_mode":

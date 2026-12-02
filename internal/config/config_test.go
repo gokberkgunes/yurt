@@ -28,7 +28,7 @@ func TestLoad(t *testing.T) {
 	if c, err := Load(p); err != nil || !c.Hints || c.SearchMode != "search" || !c.TrustMtime || !c.HasIgnore("a #b") || !c.HasIgnore("c#d") || len(c.Ignore) != 2 {
 		t.Fatal(c, err)
 	}
-	for _, bad := range []string{"nope = 1\n", "ignore = *.log\n", "[other]\n", "hints = \"true\n", "hints = \"true\" x\n"} {
+	for _, bad := range []string{"nope = 1\n", "ignore = *.log\n", "[other]\n", "hints = \"true\n", "hints = \"true\" x\n", "diff_mode = char\n"} {
 		os.WriteFile(p, []byte(bad), 0o600)
 		if _, err := Load(p); err == nil {
 			t.Fatalf("%q accepted", bad)
@@ -49,6 +49,10 @@ func TestLoad(t *testing.T) {
 	// A section after [ignore] ends it; a pattern may start with [.
 	os.WriteFile(p, []byte("[ignore]\n[Dd]ownloads/\n[sync]\ntrust_mtime = true\n"), 0o600)
 	if c, err := Load(p); err != nil || !c.TrustMtime || len(c.Ignore) != 1 || c.Ignore[0] != "[Dd]ownloads/" {
+		t.Fatal(c, err)
+	}
+	os.WriteFile(p, []byte("diff_mode = word\n"), 0o600)
+	if c, err := Load(p); err != nil || c.DiffMode != "word" {
 		t.Fatal(c, err)
 	}
 	os.WriteFile(p, []byte("hints = yes\n"), 0o600)

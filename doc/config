@@ -1,4 +1,8 @@
 hints = true
+# how changed lines show. options: line word
+# line: the old line in red, the new in green, changed words marked.
+# word: one line, removed words red, added words green.
+diff_mode = line
 # command that prints the key passphrase; empty asks you.
 # keepassxc: secret-tool lookup service yurt
 passphrase_command =

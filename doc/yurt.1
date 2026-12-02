@@ -52,7 +52,7 @@ Symlinks show as what they point to; a linked folder opens and adds
 like a folder, and writes go through the link.
 .TP
 .B Review
-One change at a time, with a word diff.
+One change at a time, with its diff.
 .SH KEYS
 .SS Everywhere
 .TP
@@ -243,7 +243,9 @@ Lines start with
 .B \-
 (only repo) or
 .B \(ti
-(changed in place; the changed words are colored).
+(changed in place, with
+.BR "diff_mode = word" ).
+Changed words in a changed line are marked.
 .B "@@ 12 unchanged lines @@"
 stands for lines left out.
 .TP
@@ -293,6 +295,16 @@ A bad config stops yurt before it starts.
 .BI hints " = true"
 .B false
 hides the key hints on the bottom line.
+.TP
+.BI diff_mode " = line"
+How a changed line shows in a diff.
+.B line
+shows the old line in red and the new one in green, below it,
+with the changed words marked.
+.B word
+shows one line, marked
+.BR \(ti ,
+with removed words in red and added words in green.
 .TP
 .BI passphrase_command " ="
 A command that prints the key passphrase, so you are not asked.

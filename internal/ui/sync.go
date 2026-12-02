@@ -20,8 +20,9 @@ import (
 
 type diffView struct {
 	e      state.Entry
-	rows   []diff.Row
-	note   string // shown instead of a diff
+	rows   []diff.Row  // diff_mode = word
+	lines  []diff.Line // diff_mode = line
+	note   string      // shown instead of a diff
 	scroll int
 	sync   *syncRun // nil when only viewing
 }
@@ -38,8 +39,10 @@ func newDiffView(a *App, e state.Entry, run *syncRun) *diffView {
 		v.note = err.Error()
 	case diff.Binary(local) || diff.Binary(repo):
 		v.note = "binary"
-	default:
+	case a.cfg.DiffMode == "word":
 		v.rows = diff.Words(string(repo), string(local))
+	default:
+		v.lines = diff.Lines(string(repo), string(local))
 	}
 	return v
 }
@@ -129,20 +132,70 @@ func split(rows []diff.Row) []diff.Row {
 	return out
 }
 
-// wrap turns diff rows into screen lines no wider than w, each with its
-// mark; wrapped parts are indented under it.
-func wrap(rows []diff.Row, w int) []term.Line {
+// wordLines shows each changed line once: removed words red, added green.
+func wordLines(rows []diff.Row) []term.Line {
+	var out []term.Line
+	for _, r := range split(rows) {
+		l := term.Line{mark(r)}
+		for _, p := range r {
+			l = append(l, term.Seg{Text: p.Text, St: pieceStyle(p.Kind, p.Text)})
+		}
+		out = append(out, l)
+	}
+	return out
+}
+
+// lineLines shows changed lines like diff-so-fancy: the old lines in red,
+// then the new ones in green, with the changed words marked.
+func lineLines(lines []diff.Line) []term.Line {
+	var out []term.Line
+	for _, l := range lines {
+		switch l.Kind {
+		case diff.Repo:
+			out = append(out, side(l.Row, term.Seg{Text: "- ", St: sDel}, sDel, cRed))
+		case diff.Local:
+			out = append(out, side(l.Row, term.Seg{Text: "+ ", St: sAdd}, sAdd, cGreen))
+		default:
+			out = append(out, wordLines([]diff.Row{l.Row})...)
+		}
+	}
+	return out
+}
+
+// side is one version of a changed line. Its changed words get a colored
+// background, unless the whole line is new or gone.
+func side(r diff.Row, m term.Seg, st term.Style, bg int) term.Line {
+	whole := true
+	for _, p := range r {
+		if p.Kind == diff.Eq && strings.TrimSpace(p.Text) != "" {
+			whole = false
+		}
+	}
+	l := term.Line{m}
+	for _, p := range r {
+		s := st
+		if p.Kind != diff.Eq && (!whole || strings.TrimSpace(p.Text) == "") {
+			s = term.Style{FG: -1, BG: bg}
+		}
+		l = append(l, term.Seg{Text: p.Text, St: s})
+	}
+	return l
+}
+
+// wrap cuts lines, each starting with its mark, to no wider than w;
+// wrapped parts are indented under the mark.
+func wrap(lines []term.Line, w int) []term.Line {
 	if w < 3 {
 		w = 3
 	}
 	var out []term.Line
-	for _, r := range split(rows) {
-		m := mark(r)
+	for _, l := range lines {
+		m := l[0]
 		cur := term.Line{m}
 		n := len(m.Text)
-		for _, p := range r {
+		for _, p := range l[1:] {
 			txt := term.Clean(p.Text)
-			st := pieceStyle(p.Kind, p.Text)
+			st := p.St
 			for txt != "" {
 				room := w - n
 				if room == 0 {
@@ -168,7 +221,10 @@ func (v *diffView) body(w int) []term.Line {
 	if v.note != "" && v.e.Status != state.Missing {
 		return []term.Line{term.Text(v.note, sDim)}
 	}
-	return wrap(v.rows, w)
+	if v.lines != nil {
+		return wrap(lineLines(v.lines), w)
+	}
+	return wrap(wordLines(v.rows), w)
 }
 
 func (v *diffView) Draw(a *App, w, h int) []term.Line {
