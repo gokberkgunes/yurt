@@ -78,7 +78,7 @@ func Run() error {
 		cfgDir = filepath.Join(home, ".config")
 	}
 	cfgDir = filepath.Join(cfgDir, "yurt")
-	cfgPath := filepath.Join(cfgDir, "config")
+	cfgPath := filepath.Join(cfgDir, "yurt.conf")
 	cfg, err := config.Load(cfgPath)
 	if err != nil {
 		return err // before the TUI starts, so it prints plainly

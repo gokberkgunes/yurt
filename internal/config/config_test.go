@@ -7,9 +7,9 @@ import (
 	"testing"
 )
 
-// doc/config, which make install writes, must match the defaults.
+// doc/yurt.conf, which make install writes, must match the defaults.
 func TestDocConfig(t *testing.T) {
-	if c, err := Load("../../doc/config"); err != nil || !reflect.DeepEqual(c, Default()) {
+	if c, err := Load("../../doc/yurt.conf"); err != nil || !reflect.DeepEqual(c, Default()) {
 		t.Fatal(c, err)
 	}
 }

@@ -24,8 +24,8 @@ install:
 	cp -f doc/yurt.1 $(DESTDIR)$(MANDIR)/yurt.1
 	chmod 644 $(DESTDIR)$(MANDIR)/yurt.1
 	install -d -m 700 -o $(CONFUSER) -g $$(id -gn $(CONFUSER)) $(CONFDIR)
-	f=$(CONFDIR)/config; test -e $$f && f=$$f.new; \
-	install -m 600 -o $(CONFUSER) -g $$(id -gn $(CONFUSER)) doc/config $$f
+	f=$(CONFDIR)/yurt.conf; test -e $$f && f=$$f.new; \
+	install -m 600 -o $(CONFUSER) -g $$(id -gn $(CONFUSER)) doc/yurt.conf $$f
 
 uninstall:
 	rm -f $(DESTDIR)$(BINDIR)/yurt $(DESTDIR)$(MANDIR)/yurt.1
