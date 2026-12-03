@@ -15,6 +15,8 @@ import (
 
 // Config holds all settings.
 type Config struct {
+	// Computer is this computer's name; "" means the hostname.
+	Computer   string
 	Ignore     []string // gitignore-like patterns
 	Hints      bool     // key hints on the bottom line
 	TrustMtime bool     // sync skips files with the same time (and size)
@@ -90,6 +92,11 @@ func Load(path string) (Config, error) {
 				"trust_mtime": &c.TrustMtime, "hints": &c.Hints, "show_added": &c.ShowAdded,
 				"show_ignored": &c.ShowIgnored, "show_dotfiles": &c.ShowDotfiles,
 			}[k] = v == "true"
+		case "computer":
+			c.Computer = strings.ToLower(v)
+			if c.Computer != "" && !ValidName(c.Computer) {
+				return c, bad(k)
+			}
 		case "mtime_from":
 			if v != "repo" && v != "local" && v != "none" {
 				return c, bad(k)
@@ -124,6 +131,30 @@ func value(s string) (string, bool) {
 		return "", false
 	}
 	return s[1 : len(s)-1], true
+}
+
+// ValidName reports whether s can name a computer: lower case letters,
+// digits, - and _, not starting with - or _.
+func ValidName(s string) bool {
+	if s == "" || s[0] == '-' || s[0] == '_' {
+		return false
+	}
+	for _, r := range s {
+		if !(r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '-' || r == '_') {
+			return false
+		}
+	}
+	return true
+}
+
+// HostName is a hostname as a computer name: lower case, without the
+// domain. "" for a missing, localhost or odd one.
+func HostName(host string) string {
+	h, _, _ := strings.Cut(strings.ToLower(strings.TrimSpace(host)), ".")
+	if h == "localhost" || !ValidName(h) {
+		return ""
+	}
+	return h
 }
 
 // SetIgnore adds (on) or removes (off) a pattern in the [ignore]

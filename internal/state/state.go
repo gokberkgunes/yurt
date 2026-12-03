@@ -51,6 +51,8 @@ type Store struct {
 	Key    *crypt.Key
 	Ignore paths.Ignore
 	System bool // system mode
+	// Computer is this computer's name, "" while unknown.
+	Computer string
 	// MtimeFrom is the side whose time is copied when both sides match
 	// but their times differ: "repo", "local" or "none" (leave both).
 	MtimeFrom string

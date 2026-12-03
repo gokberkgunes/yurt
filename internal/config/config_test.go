@@ -99,3 +99,25 @@ func TestSetIgnore(t *testing.T) {
 		t.Fatalf("%q", b)
 	}
 }
+
+func TestComputer(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "config")
+	os.WriteFile(p, []byte("computer = Work_PC\n"), 0o600)
+	if c, err := Load(p); err != nil || c.Computer != "work_pc" {
+		t.Fatal(c, err)
+	}
+	for _, bad := range []string{"../x", ".dell", "-dell", "my pc", "dell.lan"} {
+		os.WriteFile(p, []byte("computer = "+bad+"\n"), 0o600)
+		if _, err := Load(p); err == nil {
+			t.Fatalf("computer %q accepted", bad)
+		}
+	}
+	for in, want := range map[string]string{
+		"dell": "dell", "Dell": "dell", "dell.lan": "dell", " pc-2\n": "pc-2",
+		"localhost": "", "localhost.localdomain": "", "(none)": "", "my pc": "", "": "",
+	} {
+		if got := HostName(in); got != want {
+			t.Errorf("HostName(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

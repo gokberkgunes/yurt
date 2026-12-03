@@ -55,6 +55,7 @@ type App struct {
 	cfg     config.Config
 	keyPath string
 	cfgPath string
+	host    string // the hostname, read once
 	entries []state.Entry
 	cands   []string
 	views   []View
@@ -77,18 +78,20 @@ func Run() error {
 		cfgDir = filepath.Join(home, ".config")
 	}
 	cfgDir = filepath.Join(cfgDir, "yurt")
-	cfg, err := config.Load(filepath.Join(cfgDir, "config"))
+	cfgPath := filepath.Join(cfgDir, "config")
+	cfg, err := config.Load(cfgPath)
 	if err != nil {
 		return err // before the TUI starts, so it prints plainly
 	}
 
-	a := &App{cfg: cfg, cfgPath: filepath.Join(cfgDir, "config"), keyPath: filepath.Join(cfgDir, "key.age"), bg: -1}
+	a := &App{cfg: cfg, cfgPath: cfgPath, keyPath: filepath.Join(cfgDir, "key.age"), bg: -1}
 	a.st = &state.Store{
 		M:         paths.Mapper{Home: home, Repo: filepath.Join(home, ".local", "share", "yurt")},
 		L:         &fsx.Local{Auth: a.sudoAuth},
 		Ignore:    paths.NewIgnore(cfg.Ignore),
 		VaultPath: filepath.Join(cfgDir, "vault.age"),
 	}
+	a.host, _ = os.Hostname()
 
 	a.t, err = term.Open()
 	if err != nil {
@@ -179,6 +182,10 @@ func (a *App) conf() config.Config {
 	a.cfg = c
 	a.st.Ignore = paths.NewIgnore(c.Ignore)
 	a.st.MtimeFrom = c.MtimeFrom
+	a.st.Computer = c.Computer
+	if c.Computer == "" {
+		a.st.Computer = config.HostName(a.host)
+	}
 	return c
 }
 

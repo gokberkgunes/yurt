@@ -1,3 +1,5 @@
+# this computer's name. empty: the hostname.
+computer =
 hints = true
 # how changed lines show. options: line word
 # line: the old line in red, the new in green, changed words marked.
