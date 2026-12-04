@@ -150,7 +150,7 @@ func (s *Store) AddVault(local string, managed map[string]Entry) (int, error) {
 		return 0, errLocked
 	}
 	files, err := s.Files(local, managed)
-	n := 0
+	var added []string
 	for _, f := range files {
 		info, e := s.L.Stat(f)
 		data, e2 := s.L.Read(f)
@@ -161,12 +161,18 @@ func (s *Store) AddVault(local string, managed map[string]Entry) (int, error) {
 			continue
 		}
 		s.vault[f] = vfile{data, info.Mode, info.MTime}
-		n++
+		added = append(added, f)
 	}
-	if n > 0 {
+	if len(added) > 0 {
 		if e := s.saveVault(); e != nil {
 			return 0, e
 		}
 	}
-	return n, err
+	for _, f := range added { // a file with #yurt lines keeps only this computer's
+		v := s.vault[f]
+		if e := s.settle(f, v.data, v.data, v.mode, v.mtime); e != nil && err == nil {
+			err = e
+		}
+	}
+	return len(added), err
 }

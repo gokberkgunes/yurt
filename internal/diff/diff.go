@@ -177,12 +177,11 @@ func Lines(repo, local string) []Line {
 	return walk(repo, local, sides)
 }
 
-// walk diffs lines and hands each block of changed lines to blk.
-func walk(repo, local string, blk func(del, ins []string) []Line) []Line {
-	a, b := lines(repo), lines(local)
+// lineOps diffs a (repo) against b (local). Too different: all of a
+// goes, all of b comes.
+func lineOps(a, b []string) []op {
 	ops := myers(a, b)
 	if ops == nil {
-		ops = nil
 		for _, l := range a {
 			ops = append(ops, op{Repo, l})
 		}
@@ -190,6 +189,23 @@ func walk(repo, local string, blk func(del, ins []string) []Line) []Line {
 			ops = append(ops, op{Local, l})
 		}
 	}
+	return ops
+}
+
+// Ops diffs lines a (repo) against b (local): each line is Eq, Repo
+// (only in a) or Local (only in b).
+func Ops(a, b []string) []Piece {
+	ops := lineOps(a, b)
+	out := make([]Piece, len(ops))
+	for i, o := range ops {
+		out[i] = Piece{o.text, o.kind}
+	}
+	return out
+}
+
+// walk diffs lines and hands each block of changed lines to blk.
+func walk(repo, local string, blk func(del, ins []string) []Line) []Line {
+	ops := lineOps(lines(repo), lines(local))
 	// Which ops to show.
 	show := make([]bool, len(ops))
 	for i, o := range ops {

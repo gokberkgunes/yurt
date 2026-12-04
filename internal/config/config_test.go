@@ -55,6 +55,16 @@ func TestLoad(t *testing.T) {
 	if c, err := Load(p); err != nil || c.DiffMode != "word" {
 		t.Fatal(c, err)
 	}
+	os.WriteFile(p, []byte("[templates]\ntemplate_mode = line\ntemplate_copies = disabled\n"), 0o600)
+	if c, err := Load(p); err != nil || c.TemplateMode != "line" || c.TemplateCopies != "disabled" {
+		t.Fatal(c, err)
+	}
+	for _, bad := range []string{"template_mode = blocks\n", "template_copies = repo\n"} {
+		os.WriteFile(p, []byte(bad), 0o600)
+		if _, err := Load(p); err == nil {
+			t.Fatalf("%q accepted", bad)
+		}
+	}
 	os.WriteFile(p, []byte("hints = yes\n"), 0o600)
 	if _, err := Load(p); err == nil {
 		t.Fatal("bad hints accepted")

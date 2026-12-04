@@ -16,6 +16,7 @@ import (
 	"yurt/internal/crypt"
 	"yurt/internal/fsx"
 	"yurt/internal/paths"
+	"yurt/internal/tmpl"
 )
 
 // Status of a managed file.
@@ -56,6 +57,12 @@ type Store struct {
 	// MtimeFrom is the side whose time is copied when both sides match
 	// but their times differ: "repo", "local" or "none" (leave both).
 	MtimeFrom string
+	// Template is how repo files hold one computer's lines: "block",
+	// "line" or "both".
+	Template string
+	// CopyDir keeps this computer's version of each template, so the
+	// quick check needn't read it. "": none kept.
+	CopyDir   string
 	VaultPath string           // the vault file, next to the key
 	vault     map[string]vfile // nil while locked
 }
@@ -166,7 +173,7 @@ func (s *Store) check(e *Entry, full bool) {
 		return
 	}
 	e.LocalMod = info.MTime
-	if !full && info.MTime.Equal(e.RepoMod) && (e.Enc || info.Size == rsize) {
+	if !full && info.MTime.Equal(e.RepoMod) && (e.Enc || info.Size == rsize || info.Size == s.copySize(*e)) {
 		e.Status = Same
 		return
 	}
@@ -174,11 +181,14 @@ func (s *Store) check(e *Entry, full bool) {
 		e.Status = Locked
 		return
 	}
-	local, repo, err := s.Pair(*e)
-	if err != nil {
+	local, err := s.L.Read(e.Local)
+	raw, err2 := s.rawRepo(*e)
+	if err = errors.Join(err, err2); err != nil {
 		e.Status, e.Err = Broken, err
 		return
 	}
+	repo := s.render(raw)
+	defer func() { s.keepCopy(*e, raw, repo) }() // after the times match
 	switch {
 	case bytes.Equal(local, repo):
 		e.Status = Same
@@ -214,8 +224,73 @@ func (s *Store) matchTimes(e *Entry) {
 	}
 }
 
-// Repo reads the plain repo content.
+// copyPath is where this computer's version of a template is kept. The
+// folder names the computer and template mode, so a change of either
+// never uses an old copy.
+func (s *Store) copyPath(rel string) string {
+	name := s.Computer
+	if name == "" {
+		name = "_"
+	}
+	return filepath.Join(s.CopyDir, name+"."+s.Template, rel)
+}
+
+// copySize is the size of this computer's version of a template, if a
+// copy of it is kept and is as new as the repo file. -1 if not.
+func (s *Store) copySize(e Entry) int64 {
+	if s.CopyDir == "" || e.Enc || e.Vault {
+		return -1
+	}
+	st, err := os.Stat(s.copyPath(e.Rel))
+	if err != nil || !st.ModTime().Equal(e.RepoMod) {
+		return -1
+	}
+	return st.Size()
+}
+
+// keepCopy saves this computer's version of a template, with the repo
+// file's time, or removes the copy of a file that is no template.
+// Encrypted files never get one: it would be plain text on disk. Errors
+// are ignored: it is only a speedup.
+func (s *Store) keepCopy(e Entry, raw, repo []byte) {
+	if s.CopyDir == "" || e.Enc || e.Vault {
+		return
+	}
+	p := s.copyPath(e.Rel)
+	if bytes.Equal(raw, repo) {
+		os.Remove(p)
+		return
+	}
+	if st, err := os.Stat(p); err == nil && st.ModTime().Equal(e.RepoMod) && st.Size() == int64(len(repo)) {
+		return
+	}
+	if os.MkdirAll(filepath.Dir(p), 0o700) != nil {
+		return
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(p), ".yurt-*")
+	if err != nil {
+		return
+	}
+	defer os.Remove(tmp.Name())
+	_, err = tmp.Write(repo)
+	if errors.Join(err, tmp.Close(), os.Chtimes(tmp.Name(), e.RepoMod, e.RepoMod)) == nil {
+		os.Rename(tmp.Name(), p)
+	}
+}
+
+// Repo reads the plain repo content, as this computer gets it.
 func (s *Store) Repo(e Entry) ([]byte, error) {
+	raw, err := s.rawRepo(e)
+	if err != nil {
+		return nil, err
+	}
+	return s.render(raw), nil
+}
+
+func (s *Store) render(raw []byte) []byte { return tmpl.Render(raw, s.Computer, s.Template) }
+
+// rawRepo reads the plain repo content, with every computer's lines.
+func (s *Store) rawRepo(e Entry) ([]byte, error) {
 	if e.Vault {
 		f, ok := s.vault[e.Local]
 		if !ok {
@@ -286,7 +361,8 @@ func (s *Store) dirMode(localDir string) fs.FileMode {
 	return 0o700
 }
 
-// UseLocal copies local to repo.
+// UseLocal copies local to repo. In a template, only this computer's
+// lines change.
 func (s *Store) UseLocal(e Entry) error {
 	info, err := s.L.Stat(e.Local)
 	if err != nil {
@@ -296,7 +372,36 @@ func (s *Store) UseLocal(e Entry) error {
 	if err != nil {
 		return err
 	}
-	return s.putRepo(e, data, info.Mode, info.MTime)
+	raw, err := s.fold(e, data)
+	if err != nil {
+		return err
+	}
+	if err := s.putRepo(e, raw, info.Mode, info.MTime); err != nil {
+		return err
+	}
+	return s.settle(e.Local, raw, data, info.Mode, info.MTime)
+}
+
+// fold puts this computer's text into the repo content.
+func (s *Store) fold(e Entry, data []byte) ([]byte, error) {
+	raw, err := s.rawRepo(e)
+	if err != nil {
+		return nil, err
+	}
+	out, err := tmpl.Fold(raw, data, s.Computer, s.Template)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %v", filepath.Base(e.Local), err)
+	}
+	return out, nil
+}
+
+// settle writes the local file again if it had #yurt lines: it gets only
+// this computer's lines.
+func (s *Store) settle(local string, raw, data []byte, mode fs.FileMode, mtime time.Time) error {
+	if out := s.render(raw); !bytes.Equal(out, data) {
+		return s.L.Write(local, out, mode, mtime, s.dirMode)
+	}
+	return nil
 }
 
 // UseRepo copies repo to local.
@@ -312,21 +417,26 @@ func (s *Store) UseRepo(e Entry) error {
 	return s.L.Write(e.Local, data, mode, mtime, s.dirMode)
 }
 
-// UseBoth writes the same content to both sides.
+// UseBoth writes the same content to both sides. In a template, only
+// this computer's lines change.
 func (s *Store) UseBoth(e Entry, data []byte) error {
 	now := time.Now()
 	mode := fs.FileMode(0o600)
 	if m, _, _, err := s.repoStat(e); err == nil {
 		mode = m
 	}
-	if err := s.L.Write(e.Local, data, mode, now, s.dirMode); err != nil {
+	raw, err := s.fold(e, data)
+	if err != nil {
+		return err
+	}
+	if err := s.L.Write(e.Local, s.render(raw), mode, now, s.dirMode); err != nil {
 		return err
 	}
 	info, err := s.L.Stat(e.Local)
 	if err != nil {
 		return err
 	}
-	return s.putRepo(e, data, info.Mode, now)
+	return s.putRepo(e, raw, info.Mode, now)
 }
 
 // Remove deletes a file from the repo (never the local file).
@@ -475,7 +585,10 @@ func (s *Store) addFile(local string, enc bool) error {
 	if err != nil {
 		return err
 	}
-	return s.writeRepo(rel, local, data, enc, info.Mode, info.MTime)
+	if err := s.writeRepo(rel, local, data, enc, info.Mode, info.MTime); err != nil {
+		return err
+	}
+	return s.settle(local, data, data, info.Mode, info.MTime)
 }
 
 // isFile reports whether a folder entry is a file, or a symlink to one.

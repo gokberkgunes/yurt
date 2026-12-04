@@ -363,3 +363,94 @@ func TestAddLinkedFolder(t *testing.T) {
 		t.Fatal(files, err)
 	}
 }
+
+func read(t *testing.T, p string) string {
+	t.Helper()
+	b, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+func TestTemplate(t *testing.T) {
+	s, home := setup(t)
+	s.Computer, s.Template, s.CopyDir = "dell", "both", filepath.Join(home, "state")
+	old := time.Now().Add(-time.Hour)
+	foot := filepath.Join(home, ".config/foot/foot.ini")
+	repo := filepath.Join(s.M.Repo, "config.dot/foot/foot.ini")
+	src := "[main]\n#yurt dell\nfont=14\n#yurt desk\nfont=20\n#yurt\nsize=1\n"
+
+	// Added with #yurt lines: the repo keeps them, the file loses them.
+	write(t, foot, src, old)
+	if n, err := s.Add(foot, false, nil); n != 1 || err != nil {
+		t.Fatal(n, err)
+	}
+	if got := read(t, repo); got != src {
+		t.Fatalf("repo: %q", got)
+	}
+	if got := read(t, foot); got != "[main]\nfont=14\nsize=1\n" {
+		t.Fatalf("local: %q", got)
+	}
+	es, _ := s.Scan(true)
+	if e := find(es, foot); e.Status != Same {
+		t.Fatalf("want same, got %d %v", e.Status, e.Err)
+	}
+	cp := filepath.Join(home, "state/dell.both/config.dot/foot/foot.ini")
+	if got := read(t, cp); got != "[main]\nfont=14\nsize=1\n" {
+		t.Fatalf("copy: %q", got)
+	}
+
+	// The quick check trusts the copy: a same-size change with the same
+	// time goes unseen, as with any file.
+	mt := find(es, foot).LocalMod
+	write(t, foot, "[main]\nfont=15\nsize=1\n", mt)
+	es, _ = s.Scan(false)
+	if find(es, foot).Status != Same {
+		t.Fatal("quick check read the file")
+	}
+	s.CopyDir = "" // no copies: read in full
+	es, _ = s.Scan(false)
+	if find(es, foot).Status != Differ {
+		t.Fatalf("want differ, got %d", find(es, foot).Status)
+	}
+
+	// Local change: only dell's line changes in the repo.
+	write(t, foot, "[top]\nfont=16\nsize=1\n", time.Now())
+	es, _ = s.Scan(true)
+	e := find(es, foot)
+	if e.Status != LocalNewer {
+		t.Fatalf("want local newer, got %d", e.Status)
+	}
+	if err := s.UseLocal(e); err != nil {
+		t.Fatal(err)
+	}
+	want := "[top]\n#yurt dell\nfont=16\n#yurt desk\nfont=20\n#yurt\nsize=1\n"
+	if got := read(t, repo); got != want {
+		t.Fatalf("repo: %q", got)
+	}
+
+	// desk's version, restored.
+	s.Computer = "desk"
+	es, _ = s.Scan(true)
+	if err := s.UseRepo(find(es, foot)); err != nil {
+		t.Fatal(err)
+	}
+	if got := read(t, foot); got != "[top]\nfont=20\nsize=1\n" {
+		t.Fatalf("desk: %q", got)
+	}
+	es, _ = s.Scan(true)
+	if find(es, foot).Status != Same {
+		t.Fatal("want same for desk")
+	}
+
+	// #yurt lines typed into a template's file are refused.
+	write(t, foot, "#yurt desk\nx\n#yurt\n", time.Now())
+	es, _ = s.Scan(true)
+	if err := s.UseLocal(find(es, foot)); err == nil {
+		t.Fatal("want an error")
+	}
+	if got := read(t, repo); got != want {
+		t.Fatalf("repo changed: %q", got)
+	}
+}

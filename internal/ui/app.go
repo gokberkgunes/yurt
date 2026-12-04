@@ -182,11 +182,34 @@ func (a *App) conf() config.Config {
 	a.cfg = c
 	a.st.Ignore = paths.NewIgnore(c.Ignore)
 	a.st.MtimeFrom = c.MtimeFrom
+	a.st.Template = c.TemplateMode
+	a.st.CopyDir = copyDir(c.TemplateCopies)
 	a.st.Computer = c.Computer
 	if c.Computer == "" {
 		a.st.Computer = config.HostName(a.host)
 	}
 	return c
+}
+
+// copyDir is where template_copies keeps this computer's version of
+// each template. "" for disabled.
+func copyDir(where string) string {
+	env, dir := "XDG_STATE_HOME", ".local/state"
+	switch where {
+	case "cache":
+		env, dir = "XDG_CACHE_HOME", ".cache"
+	case "disabled":
+		return ""
+	}
+	base := os.Getenv(env)
+	if base == "" {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return ""
+		}
+		base = filepath.Join(home, dir)
+	}
+	return filepath.Join(base, "yurt")
 }
 
 // rescan checks files quickly: only those whose size or time changed

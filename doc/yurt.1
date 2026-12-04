@@ -366,6 +366,30 @@ Then the quick check skips the file next time.
 .B none
 leaves both times; the file is then read on every check.
 .PP
+Under
+.BR [templates] :
+.TP
+.BI template_mode " = both"
+How a repo file marks one computer's lines:
+.B block
+lines,
+.B line
+tags, or
+.BR both .
+See TEMPLATES.
+.TP
+.BI template_copies " = local"
+Where this computer's version of each template is kept, so the quick
+check needn't read it:
+.B local
+.RI ( \(ti/.local/state/yurt ),
+.B cache
+.RI ( \(ti/.cache/yurt ),
+or
+.BR disabled :
+templates are read in full on every check.
+Encrypted files never get a copy.
+.PP
 Patterns to ignore go last, one per line, under
 .BR [ignore] :
 .PP
@@ -397,6 +421,60 @@ Any number of folders.
 An exception: never ignored, nor anything inside it.
 With a path, folders on the way to it stay visible in the browser.
 Line order does not matter.
+.SH TEMPLATES
+One repo file can hold lines for one computer only.
+Your file gets this computer's lines; the repo file keeps every
+computer's.
+The name is
+.B computer
+in the config, or the hostname.
+.PP
+Block: the lines after
+.B #yurt dell
+are dell's,
+.B #yurt desk
+starts desk's,
+.B #yurt *
+those of every computer without its own, and
+.B #yurt
+ends them.
+.B #yurt dell lap
+names two computers.
+.PP
+.nf
+.RS
+[main]
+#yurt dell
+font=Gohu:pixelsize=14
+#yurt desk
+font=Gohu:pixelsize=20
+#yurt
+.RE
+.fi
+.PP
+Line: a line ending in
+.B #yurt dell
+is dell's, without the tag.
+Tagged lines one after another work like one block.
+.PP
+.nf
+.RS
+font=Gohu:pixelsize=14  #yurt dell
+font=Gohu:pixelsize=20  #yurt desk
+.RE
+.fi
+.PP
+Keeping local changes only this computer's lines and the lines for
+everyone.
+A changed line stays where it was.
+A new line between two of this computer's lines is this computer's;
+anywhere else it is everyone's.
+.PP
+To make a template, add a file with
+.B #yurt
+lines, or put them in a tracked file and sync:
+the repo keeps them, your file loses them.
+After that, change them in the repo file.
 .SH ENCRYPTION SCREEN
 .TP
 .B m
@@ -445,6 +523,10 @@ Settings.
 writes the default here, or
 .I yurt.conf.new
 next to an existing one.
+.TP
+.I ~/.local/state/yurt/
+Each template as this computer gets it
+.RB ( template_copies ).
 .TP
 .I ~/.config/yurt/key.age
 The age key.

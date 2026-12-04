@@ -1,6 +1,6 @@
 // Package config reads the small config file: key = value lines (some
-// under a [browser] or [sync] label), then an [ignore] section with one pattern per
-// line.
+// under a [browser], [sync] or [templates] label), then an [ignore]
+// section with one pattern per line.
 package config
 
 import (
@@ -23,6 +23,12 @@ type Config struct {
 	MtimeFrom  string   // same content, different times: copy from repo, local or none
 	SearchMode string   // what / does in the browser: filter or search
 	DiffMode   string   // changed lines: line (- and + lines) or word (one line)
+	// TemplateMode is how repo files hold one computer's lines: block,
+	// line or both.
+	TemplateMode string
+	// TemplateCopies is where this computer's version of each template
+	// is kept: local, cache or disabled.
+	TemplateCopies string
 	// PassphraseCommand prints the key passphrase; empty asks the user.
 	PassphraseCommand string
 	// How the browser starts; za, zi and zh still toggle them.
@@ -33,7 +39,8 @@ type Config struct {
 
 // Default settings.
 func Default() Config {
-	return Config{Hints: true, MtimeFrom: "repo", SearchMode: "filter", DiffMode: "line", ShowDotfiles: true}
+	return Config{Hints: true, MtimeFrom: "repo", SearchMode: "filter", DiffMode: "line", ShowDotfiles: true,
+		TemplateMode: "both", TemplateCopies: "local"}
 }
 
 // Load reads the config file. A missing file means defaults.
@@ -59,7 +66,7 @@ func Load(path string) (Config, error) {
 		case line == "[ignore]":
 			inIgnore = true
 			continue
-		case line == "[sync]" || line == "[browser]":
+		case line == "[sync]" || line == "[browser]" || line == "[templates]":
 			inIgnore = false
 			continue
 		case inIgnore: // before the [ check: a pattern may start with [a-z]
@@ -107,6 +114,16 @@ func Load(path string) (Config, error) {
 				return c, bad(k)
 			}
 			c.DiffMode = v
+		case "template_mode":
+			if v != "block" && v != "line" && v != "both" {
+				return c, bad(k)
+			}
+			c.TemplateMode = v
+		case "template_copies":
+			if v != "local" && v != "cache" && v != "disabled" {
+				return c, bad(k)
+			}
+			c.TemplateCopies = v
 		case "passphrase_command":
 			c.PassphraseCommand = v
 		case "search_mode":
