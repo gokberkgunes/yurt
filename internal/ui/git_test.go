@@ -120,7 +120,7 @@ func TestGitSyncSkipsOnlyPendingPaths(t *testing.T) {
 	if err != nil || string(data) != "independent local edit\n" {
 		t.Fatalf("independent checkout file = %q, error = %v", data, err)
 	}
-	if label := a.syncItem().label; label != "Git & Sync" || !a.msgErr || !strings.Contains(a.msg, "update Git checkout before pushing") {
+	if label := a.syncItem().label; label != "Git & Sync" || a.msgErr || !strings.Contains(a.msg, "update Git checkout before pushing") {
 		t.Fatalf("incoming changes should still take priority after review, got %q and %q", label, a.msg)
 	}
 
@@ -140,7 +140,7 @@ func TestGitSyncSkipsOnlyPendingPaths(t *testing.T) {
 		t.Fatalf("want %q queued after checkout sync, got %#v", pending, a.top())
 	}
 	v.sync.key(a, v.e, "r")
-	if label := a.syncItem().label; label != "Git Push" || !a.msgErr || a.msg != "synced 1, commit and push Git changes" {
+	if label := a.syncItem().label; label != "Git Push" || a.msgErr || a.msg != "synced 1, commit and push Git changes" {
 		t.Fatalf("want a push warning after review, got %q and %q", label, a.msg)
 	}
 
@@ -157,5 +157,19 @@ func TestGitSyncSkipsOnlyPendingPaths(t *testing.T) {
 
 	if err := gitCheckout(repo).fetch(ctx); err == nil {
 		t.Fatal("fetch should fail with an unreachable upstream")
+	}
+
+	// A failed fetch (offline) must not stop the sync.
+	redraw = make(chan struct{})
+	a.startGitFetch(ctx, func() { close(redraw) })
+	<-redraw
+	a.finishGitFetch()
+	if a.gitFetchErr == nil {
+		t.Fatal("fetch should fail with an unreachable upstream")
+	}
+	write(home, independent, "offline edit\n")
+	a.sync()
+	if v, ok := a.top().(*diffView); !ok || v.e.Rel != independent {
+		t.Fatalf("want %q queued after a failed fetch, got %#v (%s)", independent, a.top(), a.msg)
 	}
 }

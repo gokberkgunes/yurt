@@ -243,9 +243,10 @@ turns red and reads
 when upstream commits are pending or the checkout has conflicts.
 Pull and resolve conflicts in Git.
 Yurt skips affected files and reviews the others.
-A failed fetch stops the review for that session.
+If the fetch fails, as when offline, the review goes on against the
+upstream yurt last saw.
 .PP
-After review, yurt warns when there are changes to commit or push.
+After review, yurt says when there are changes to commit or push.
 Once the checkout is up to date, pending local changes or commits show as green
 .BR "Git Push" .
 Open it to review the files and enter a commit message. Press

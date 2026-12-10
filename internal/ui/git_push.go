@@ -83,8 +83,8 @@ func (a *App) confirmGitPush() {
 
 func (a *App) gitPushReady(previous gitStatus) bool {
 	a.refreshGit()
-	if err := errors.Join(a.gitFetchErr, a.gitErr); err != nil {
-		a.fail(err)
+	if a.gitErr != nil {
+		a.fail(a.gitErr)
 		return false
 	}
 	if notice := a.gitStatus.updateNotice(); notice != "" {

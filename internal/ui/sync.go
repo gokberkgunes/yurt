@@ -302,10 +302,6 @@ func (a *App) sync() {
 		a.say(gitFetchingMessage)
 		return
 	}
-	if a.gitFetchErr != nil {
-		a.fail(a.gitFetchErr)
-		return
-	}
 	a.refreshGit()
 	if a.gitErr != nil {
 		a.fail(a.gitErr)
@@ -368,13 +364,15 @@ func (r *syncRun) finish(a *App) {
 	a.reportSync(fmt.Sprintf("synced %d", r.ok))
 }
 
+// reportSync tells how the sync went, with what Git needs next. That is
+// the usual next step, not an error.
 func (a *App) reportSync(summary string) {
-	if notice := a.gitStatus.pushNotice(); notice != "" {
-		a.fail(fmt.Errorf("%s, %s", summary, notice))
-	} else if notice := a.gitStatus.updateNotice(); notice != "" {
-		a.fail(fmt.Errorf("%s, %s", summary, notice))
-	} else if a.gitErr != nil {
+	if a.gitErr != nil {
 		a.fail(fmt.Errorf("%s, %w", summary, a.gitErr))
+	} else if notice := a.gitStatus.pushNotice(); notice != "" {
+		a.say("%s, %s", summary, notice)
+	} else if notice := a.gitStatus.updateNotice(); notice != "" {
+		a.say("%s, %s", summary, notice)
 	} else {
 		a.say("%s", summary)
 	}

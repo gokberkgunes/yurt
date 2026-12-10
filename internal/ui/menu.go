@@ -93,18 +93,18 @@ func syncPreview(a *App, rows int) []term.Line {
 	if a.gitFetch != nil {
 		return textLines([]string{gitFetchingMessage})
 	}
-	if err := errors.Join(a.gitFetchErr, a.gitErr); err != nil {
-		return []term.Line{term.Text(" "+err.Error(), sRed)}
-	}
-	if !a.gitStatus.needsUpdate() && a.gitStatus.needsPush() {
-		return []term.Line{term.Text(" "+a.gitStatus.pushNotice(), sGreen)}
+	if a.gitErr != nil {
+		return []term.Line{term.Text(" "+a.gitErr.Error(), sRed)}
 	}
 	var out []term.Line
+	if a.gitFetchErr != nil {
+		out = append(out, term.Text(" "+a.gitFetchErr.Error(), sDim))
+	}
 	if notice := a.gitStatus.updateNotice(); notice != "" {
 		out = append(out, term.Text(" "+notice, sRed))
 	}
 	if notice := a.gitStatus.pushNotice(); notice != "" {
-		out = append(out, term.Text(" "+notice, sRed))
+		out = append(out, term.Text(" "+notice, sGreen))
 	}
 	for _, e := range a.entries {
 		if !e.Vault && a.gitStatus.conflicts.blocks(e.Rel) {

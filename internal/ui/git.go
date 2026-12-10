@@ -274,8 +274,10 @@ func (a *App) finishGitFetch() {
 	}
 }
 
+// refreshGit reads the checkout again. A failed fetch only means upstream
+// may be old: status still runs, so offline work goes on.
 func (a *App) refreshGit() {
-	if a.gitFetch == nil && a.gitFetchErr == nil {
+	if a.gitFetch == nil {
 		a.gitStatus, a.gitErr = gitCheckout(a.st.M.Repo).status()
 	}
 }
