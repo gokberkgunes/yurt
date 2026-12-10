@@ -3,6 +3,7 @@ package ui
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -43,14 +44,17 @@ func (v *menuView) items(a *App) []menuItem {
 	return []menuItem{
 		a.syncItem(),
 		{label: "Status", do: func(a *App) { a.push(&homeView{}) }, prev: statusPreview},
-		{label: "Tracked", do: func(a *App) { a.push(trackedView(a)) }, prev: func(a *App, rows int) []term.Line {
-			b := &browserView{showAdded: true, only: onlySet(a.trackedPaths(), a.startDir())}
-			return b.dirPreview(a, a.managed(), a.startDir(), rows)
+		{label: "Tracked", do: func(a *App) { a.push(newBrowser(a, browseTracked)) }, prev: func(a *App, rows int) []term.Line {
+			root := a.startDir()
+			b := &browserView{showAdded: true, only: onlySet(maps.Keys(a.managed()), root)}
+			return b.dirPreview(a, root, rows)
 		}},
-		{label: "Add files", do: func(a *App) { a.push(newBrowser(a, a.startDir())) }, prev: func(a *App, rows int) []term.Line {
-			return (&browserView{}).defaults(a).dirPreview(a, a.managed(), a.startDir(), rows)
+		{label: "Add files", do: func(a *App) { a.push(newBrowser(a, browseAll)) }, prev: func(a *App, rows int) []term.Line {
+			return (&browserView{}).defaults(a).dirPreview(a, a.startDir(), rows)
 		}},
-		{label: "Encryption", do: func(a *App) { a.push(&encView{}) }, prev: func(a *App, rows int) []term.Line { return encInfo(a) }},
+		{label: "Encryption", do: func(a *App) { a.push(&listView{encryption: true}) }, prev: func(a *App, rows int) []term.Line {
+			return encPreview(a, (&listView{encryption: true}).files(a), -1)
+		}},
 		{label: "Edit config", do: (*App).editConfig, prev: func(a *App, rows int) []term.Line {
 			if _, err := os.Stat(a.cfgPath); err != nil {
 				return []term.Line{term.Text(" no config yet", sDim)}

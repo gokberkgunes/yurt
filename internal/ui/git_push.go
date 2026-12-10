@@ -17,14 +17,8 @@ func (a *App) openGitPush() {
 		a.confirmGitPush()
 		return
 	}
-	view := &inputView{label: "Commit message", details: state.changes}
+	view := &inputView{label: "Commit message", details: state.changes, blankHint: "enter a commit message"}
 	view.done = func(message string) {
-		message = strings.TrimSpace(message)
-		if message == "" {
-			a.say("enter a commit message")
-			return
-		}
-		a.pop()
 		if !a.gitPushReady(state) {
 			return
 		}
@@ -46,10 +40,7 @@ func (a *App) openGitPush() {
 		}
 	}
 	if state.ahead {
-		view.alternate = func() {
-			a.pop()
-			a.confirmGitPush()
-		}
+		view.alternate = a.confirmGitPush
 	}
 	a.push(view)
 }
@@ -59,16 +50,34 @@ func (a *App) confirmGitPush() {
 		return
 	}
 	state := a.gitStatus
-	destination := state.remote + "/" + strings.TrimPrefix(state.ref, "refs/heads/")
-	a.push(&confirmView{
-		lines: []string{fmt.Sprintf("Push commits to %s? [y/n]", destination)},
-		keys: map[string]func(){"y": func() {
-			a.pop()
-			if a.gitPushReady(state) && a.runGitInTerminal("push", "--porcelain", "--no-follow-tags", "--recurse-submodules=no", "--", state.remote, state.head+":"+state.ref) {
-				a.rescan()
-				a.say("pushed to %s", destination)
-			}
-		}},
+	repo, ctx := gitCheckout(a.st.M.Repo), context.Background()
+	remote, ref, err := repo.upstream(ctx)
+	if err != nil {
+		a.fail(err)
+		return
+	}
+	if ref == "" {
+		a.fail(errors.New("Git branch has no upstream"))
+		return
+	}
+	destination := remote + "/" + strings.TrimPrefix(ref, "refs/heads/")
+	a.confirmYes([]string{fmt.Sprintf("Push commits to %s? [y/n]", destination)}, func() {
+		if !a.gitPushReady(state) {
+			return
+		}
+		currentRemote, currentRef, err := repo.upstream(ctx)
+		if err != nil {
+			a.fail(err)
+			return
+		}
+		if currentRemote != remote || currentRef != ref {
+			a.fail(errors.New("Git push destination changed. Review it again."))
+			return
+		}
+		if a.runGitInTerminal("push", "--porcelain", "--no-follow-tags", "--recurse-submodules=no", "--", remote, state.head+":"+ref) {
+			a.rescan()
+			a.say("pushed to %s", destination)
+		}
 	})
 }
 
@@ -87,7 +96,7 @@ func (a *App) gitPushReady(previous gitStatus) bool {
 		a.say("nothing to push")
 		return false
 	}
-	if previous.head != "" && (current.head != previous.head || current.remote != previous.remote || current.ref != previous.ref) {
+	if previous.head != "" && (current.head != previous.head || current.branch != previous.branch || current.upstream != previous.upstream) {
 		a.fail(errors.New("Git checkout changed. Review it again."))
 		return false
 	}

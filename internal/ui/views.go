@@ -5,13 +5,16 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"iter"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"unicode/utf8"
-	"yurt/internal/paths"
 
+	"yurt/internal/paths"
 	"yurt/internal/state"
 	"yurt/internal/term"
 )
@@ -31,7 +34,6 @@ func (v *menuView) cur() *cursor    { return &v.c }
 func (v *homeView) cur() *cursor    { return &v.c }
 func (v *listView) cur() *cursor    { return &v.c }
 func (v *browserView) cur() *cursor { return &v.c }
-func (v *encView) cur() *cursor     { return &v.c }
 
 func (c *cursor) move(k string, n, h int) bool {
 	switch k {
@@ -55,21 +57,9 @@ func (c *cursor) move(k string, n, h int) bool {
 }
 
 func (c *cursor) fix(n, h int) {
-	if c.sel >= n {
-		c.sel = n - 1
-	}
-	if c.sel < 0 {
-		c.sel = 0
-	}
-	if h < 1 {
-		h = 1
-	}
-	if c.sel < c.top {
-		c.top = c.sel
-	}
-	if c.sel >= c.top+h {
-		c.top = c.sel - h + 1
-	}
+	c.sel = max(0, min(c.sel, n-1))
+	c.top = min(c.top, c.sel)
+	c.top = max(c.top, c.sel-max(1, h)+1)
 }
 
 // rows highlights the cursor row, preserving the background of marked cells.
@@ -170,6 +160,9 @@ func (v *homeView) Hints(a *App) []string {
 }
 
 func (v *listView) Hints(a *App) []string {
+	if v.encryption {
+		return a.encryptionHints()
+	}
 	return []string{"l: diff", "d: remove", "h: back"}
 }
 
@@ -255,7 +248,7 @@ func (v *homeView) Draw(a *App, w, h int) []term.Line {
 	left := v.c.rows(fitAll(items, leftWidth(w)), paneRows(h))
 	r := rows[v.c.sel]
 	if !r.cands && r.status == state.Missing { // no folders left to show
-		right, _ := (&listView{status: r.status}).items(a)
+		right := fileRows(a, (&listView{status: r.status}).files(a), true)
 		return frame(a, w, h, "status", left, right)
 	}
 	files := a.cands
@@ -267,45 +260,24 @@ func (v *homeView) Draw(a *App, w, h int) []term.Line {
 			}
 		}
 	}
-	b := &browserView{showAdded: true, only: onlySet(files, a.startDir())}
-	return frame(a, w, h, "status", left, b.dirPreview(a, a.managed(), a.startDir(), paneRows(h)))
+	root := a.startDir()
+	b := &browserView{showAdded: true, only: onlySet(slices.Values(files), root)}
+	return frame(a, w, h, "status", left, b.dirPreview(a, root, paneRows(h)))
 }
 
-// trackedView is the browser showing only tracked files.
-func trackedView(a *App) *browserView {
-	v := (&browserView{root: a.startDir(), tracked: true}).defaults(a)
-	v.showAdded = true
-	v.open(a, v.root, "")
-	return v
-}
-
-// trackedPaths is every tracked file's local path.
-func (a *App) trackedPaths() []string {
-	var out []string
-	for _, e := range a.entries {
-		out = append(out, e.Local)
-	}
-	return out
-}
-
-// candsUnder is the candidates that are one of ts or inside one.
-func candsUnder(cands, ts []string) []string {
-	var out []string
-	for _, c := range cands {
-		for _, t := range ts {
-			if _, in := paths.Under(t, c); in {
-				out = append(out, c)
-				break
-			}
+func underAny(path string, roots []string) bool {
+	for _, root := range roots {
+		if _, in := paths.Under(root, path); in {
+			return true
 		}
 	}
-	return out
+	return false
 }
 
 // onlySet is the files and every folder above them, up to root.
-func onlySet(files []string, root string) map[string]bool {
+func onlySet(files iter.Seq[string], root string) map[string]bool {
 	m := map[string]bool{}
-	for _, p := range files {
+	for p := range files {
 		for ; p != root && p != "/" && !m[p]; p = filepath.Dir(p) {
 			m[p] = true
 		}
@@ -328,20 +300,18 @@ func (v *homeView) Key(a *App, k string) {
 		r := rows[v.c.sel]
 		switch {
 		case r.cands:
-			b := (&browserView{root: a.startDir(), cands: true}).defaults(a)
-			b.open(a, b.root, "")
-			a.push(b)
+			a.push(newBrowser(a, browseCandidates))
 		case r.status == state.Locked:
 			a.unlock(func() {})
 		default:
-			a.push(&listView{label: r.label, status: r.status})
+			a.push(&listView{status: r.status})
 		}
 	case "s":
 		a.sync()
 	case "b":
-		a.push(newBrowser(a, a.startDir()))
+		a.push(newBrowser(a, browseAll))
 	case "E":
-		a.push(&encView{})
+		a.push(&listView{encryption: true})
 	case "R":
 		a.enterSystem()
 	}
@@ -350,41 +320,59 @@ func (v *homeView) Key(a *App, k string) {
 // ---- list of files ----
 
 type listView struct {
-	label  string
-	status state.Status
-	c      cursor
+	status     state.Status
+	encryption bool
+	c          cursor
 
 	prevKey string      // which file and scan the preview is of
 	prev    []term.Line // preview: reading and diffing on every key is slow
 }
 
-func (v *listView) items(a *App) (lines []term.Line, entries []state.Entry) {
+func (v *listView) files(a *App) []state.Entry {
+	var files []state.Entry
 	for _, e := range a.entries {
-		if e.Status != v.status {
-			continue
+		if v.encryption && e.Enc || !v.encryption && e.Status == v.status {
+			files = append(files, e)
 		}
+	}
+	return files
+}
+
+func fileRows(a *App, files []state.Entry, showErrors bool) []term.Line {
+	lines := make([]term.Line, 0, len(files))
+	for _, e := range files {
 		l := term.Text(" "+a.st.M.Short(e.Local), term.Plain)
-		if e.Err != nil {
+		if showErrors && e.Err != nil {
 			l = append(l, term.Seg{Text: "  " + e.Err.Error(), St: sDim})
 		}
 		lines = append(lines, l)
-		entries = append(entries, e)
 	}
-	return lines, entries
+	return lines
 }
 
 func (v *listView) Draw(a *App, w, h int) []term.Line {
-	lines, entries := v.items(a)
-	if len(lines) == 0 {
-		return frame(a, w, h, v.label, []term.Line{term.Text(" none", sDim)}, []term.Line{})
+	files := v.files(a)
+	title, _ := statusLabel(v.status)
+	empty, rows := " none", paneRows(h)
+	var left []term.Line
+	if len(files) > 0 {
+		left = v.c.rows(fitAll(fileRows(a, files, !v.encryption), leftWidth(w)), rows)
 	}
-	rows := paneRows(h)
-	left := v.c.rows(fitAll(lines, leftWidth(w)), rows)
-	if key := fmt.Sprint(v.c.sel, a.gen, w, h); key != v.prevKey {
-		v.prevKey = key
-		v.prev = entryPreview(a, entries[v.c.sel], w-3-leftWidth(w), rows)
+	right := []term.Line{}
+	if v.encryption {
+		title, empty = "encryption", " no encrypted files"
+		right = encPreview(a, files, v.c.sel)
+	} else if len(files) > 0 {
+		if key := fmt.Sprint(v.c.sel, a.gen, w, h); key != v.prevKey {
+			v.prevKey = key
+			v.prev = entryPreview(a, files[v.c.sel], w-3-leftWidth(w), rows)
+		}
+		right = v.prev
 	}
-	return frame(a, w, h, v.label, left, v.prev)
+	if len(files) == 0 {
+		left = []term.Line{term.Text(empty, sDim)}
+	}
+	return frame(a, w, h, title, left, right)
 }
 
 // entryPreview is the diff of a changed file, or the file itself.
@@ -407,29 +395,36 @@ func entryPreview(a *App, e state.Entry, w, rows int) []term.Line {
 }
 
 func (v *listView) Key(a *App, k string) {
-	lines, entries := v.items(a)
-	if v.c.move(k, len(lines), page(a)) {
+	files := v.files(a)
+	if v.c.move(k, len(files), page(a)) {
 		return
 	}
 	switch k {
 	case "h", "esc", "left":
 		a.pop()
 	case "l", "enter", "right":
-		if v.c.sel < len(entries) {
-			e := entries[v.c.sel]
-			if _, ok := diffable[e.Status]; ok {
-				a.push(newDiffView(a, e, nil))
-			}
+		if v.c.sel < len(files) {
+			a.openDiff(files[v.c.sel])
 		}
 	case "d":
-		if v.c.sel < len(entries) {
-			confirmRemove(a, entries[v.c.sel:v.c.sel+1])
+		if !v.encryption && v.c.sel < len(files) {
+			confirmRemove(a, files[v.c.sel:v.c.sel+1])
+		}
+	default:
+		if v.encryption {
+			a.encryptionKey(k)
 		}
 	}
 }
 
 var diffable = map[state.Status]struct{}{
 	state.LocalNewer: {}, state.RepoNewer: {}, state.Differ: {},
+}
+
+func (a *App) openDiff(e state.Entry) {
+	if _, ok := diffable[e.Status]; ok {
+		a.push(newDiffView(a, e, nil))
+	}
 }
 
 func confirmRemove(a *App, es []state.Entry) {
@@ -441,37 +436,46 @@ func confirmRemove(a *App, es []state.Entry) {
 	if len(es) == 1 {
 		q = fmt.Sprintf("Remove %s from repo? [y/n]", a.st.M.Short(es[0].Local))
 	}
-	a.push(&confirmView{lines: []string{q}, keys: map[string]func(){
-		"y": func() {
-			a.pop()
-			n := 0
-			var first error
-			for _, e := range es {
-				if err := a.st.Remove(e); err != nil {
-					if first == nil {
-						first = err
-					}
-					continue
-				}
+	a.confirmYes([]string{q}, func() {
+		n := 0
+		var first error
+		for _, e := range es {
+			if err := a.st.Remove(e); err == nil {
 				n++
+			} else if first == nil {
+				first = err
 			}
-			a.rescan()
-			if first != nil {
-				a.fail(first)
-				return
-			}
-			a.say("removed %d", n)
-		},
-	}})
+		}
+		a.rescan()
+		if first != nil {
+			a.fail(first)
+			return
+		}
+		a.say("removed %d", n)
+	})
 }
 
 // ---- browser ----
+
+type browserKind int
+
+const (
+	browseAll browserKind = iota
+	browseTracked
+	browseCandidates
+)
+
+type dirListing struct {
+	entries []os.DirEntry
+	err     error
+}
 
 type browserView struct {
 	root      string // where it opened; h here goes back to the menu
 	dir       string
 	items     []os.DirEntry
 	info      []string // size or item count, per item
+	listings  map[string]dirListing
 	c         cursor
 	marks     map[string]bool // selected paths, kept across folders
 	showIgn   bool            // show ignored items
@@ -479,8 +483,7 @@ type browserView struct {
 	hideDot   bool            // hide dotfiles
 	z         bool            // z pressed, waiting for a, i or h
 	gen       int             // App.gen this listing was made at
-	cands     bool            // show only files that could be added
-	tracked   bool            // show only tracked files
+	kind      browserKind
 	only      map[string]bool // with cands or tracked: those files and their folders
 	query     string          // after /: filter or search text
 	typing    bool            // typing the query
@@ -498,12 +501,12 @@ func (v *browserView) matches(name string) bool {
 // starting at the cursor itself when from0 is true.
 func (v *browserView) find(d int, from0 bool) {
 	n := len(v.items)
-	start := v.c.sel + d
-	if from0 {
-		start = v.c.sel
+	start := v.c.sel + n
+	if !from0 {
+		start += d
 	}
-	for i := 0; i < n; i++ {
-		j := ((start+i*d)%n + n) % n
+	for i := range n {
+		j := (start + i*d) % n
 		if v.matches(v.items[j].Name()) {
 			v.c.sel = j
 			return
@@ -538,96 +541,87 @@ func (v *browserView) typeQuery(a *App, k string) {
 	}
 }
 
-func newBrowser(a *App, dir string) *browserView {
-	v := (&browserView{root: dir}).defaults(a)
-	v.open(a, dir, "")
+func newBrowser(a *App, kind browserKind) *browserView {
+	v := (&browserView{root: a.startDir(), kind: kind}).defaults(a)
+	v.open(a, v.root, "")
 	return v
 }
 
 // defaults sets what the browser shows at start, from the config.
 func (v *browserView) defaults(a *App) *browserView {
 	c := a.conf()
-	v.showAdded, v.showIgn, v.hideDot = c.ShowAdded, c.ShowIgnored, !c.ShowDotfiles
+	v.showAdded, v.showIgn, v.hideDot = c.ShowAdded || v.kind == browseTracked, c.ShowIgnored, !c.ShowDotfiles
 	return v
 }
 
 // list reads a folder, folders first, leaving out what is hidden:
 // ignored items, added files and dotfiles, as set by za, zi and zh.
-func (v *browserView) list(a *App, dir string) ([]os.DirEntry, error) {
+func (v *browserView) list(a *App, dir string) dirListing {
+	if listing, ok := v.listings[dir]; ok {
+		return listing
+	}
 	ents, err := os.ReadDir(dir)
 	added := a.managed()
-	isAdded := func(p string) bool { _, ok := added[p]; return ok }
-	holds := func(p string, e os.DirEntry) bool {
-		if !e.IsDir() {
-			return false
-		}
-		_, h := dirStyle(added, p)
-		return h
-	}
 	kept := ents[:0]
 	for _, e := range ents {
 		p := filepath.Join(dir, e.Name())
+		if (v.only != nil && !v.only[p]) || (v.hideDot && strings.HasPrefix(e.Name(), ".")) {
+			continue
+		}
 		if e.Type()&os.ModeSymlink != 0 { // a link shows as what it points to (stow)
 			if fi, err := os.Stat(p); err == nil {
 				e = fs.FileInfoToDirEntry(fi)
 			}
 		}
-		switch {
-		case !v.showIgn && !isAdded(p) && !holds(p, e) && a.st.Ignore.Hides(a.st.IgnoreRel(p), e.IsDir()):
-			// ignored, and neither tracked nor holding tracked files
-		case !v.showAdded && !e.IsDir() && isAdded(p):
-		case !v.showAdded && holds(p, e) && v.nothingIn(a, p):
-			// a folder whose files are all added: nothing left to add
-		case v.hideDot && strings.HasPrefix(e.Name(), "."):
-		case v.only != nil && !v.only[p]:
-		default:
-			kept = append(kept, e)
+		_, tracked := added[p]
+		holds := false
+		if e.IsDir() {
+			_, holds = dirStyle(added, p)
 		}
+		if !v.showIgn && !tracked && !holds && a.st.Ignore.Hides(a.st.IgnoreRel(p), e.IsDir()) {
+			continue
+		}
+		if !v.showAdded && !e.IsDir() && tracked {
+			continue
+		}
+		if !v.showAdded && holds {
+			if sub := v.list(a, p); sub.err == nil && len(sub.entries) == 0 {
+				continue
+			}
+		}
+		kept = append(kept, e)
 	}
-	ents = kept
-	sort.SliceStable(ents, func(i, j int) bool {
-		if ents[i].IsDir() != ents[j].IsDir() {
-			return ents[i].IsDir()
-		}
-		return ents[i].Name() < ents[j].Name()
-	})
-	return ents, err
-}
-
-// nothingIn reports whether dir would list nothing. list only looks into
-// folders that hold tracked files, so this stays cheap.
-func (v *browserView) nothingIn(a *App, dir string) bool {
-	sub, err := v.list(a, dir)
-	return err == nil && len(sub) == 0
+	sort.SliceStable(kept, func(i, j int) bool { return kept[i].IsDir() && !kept[j].IsDir() })
+	listing := dirListing{kept, err}
+	if v.listings != nil {
+		v.listings[dir] = listing
+	}
+	return listing
 }
 
 // open shows dir with sel selected. In the same folder, the cursor stays
 // on its row if sel is gone.
 func (v *browserView) open(a *App, dir, sel string) {
-	if v.cands {
-		v.only = onlySet(a.cands, v.root)
-	}
-	if v.tracked {
-		v.only = onlySet(a.trackedPaths(), v.root)
+	switch v.kind {
+	case browseCandidates:
+		v.only = onlySet(slices.Values(a.cands), v.root)
+	case browseTracked:
+		v.only = onlySet(maps.Keys(a.managed()), v.root)
 	}
 	if dir != v.dir {
 		v.query = "" // a filter or search is for one folder
 	}
-	ents, err := v.list(a, dir)
-	if err != nil {
-		a.fail(err)
+	v.listings = make(map[string]dirListing)
+	listing := v.list(a, dir)
+	if listing.err != nil {
+		a.fail(listing.err)
 		if v.dir != "" {
 			return
 		}
 	}
+	ents := listing.entries
 	if v.filter && v.query != "" {
-		kept := ents[:0]
-		for _, e := range ents {
-			if v.matches(e.Name()) {
-				kept = append(kept, e)
-			}
-		}
-		ents = kept
+		ents = slices.DeleteFunc(slices.Clone(ents), func(e os.DirEntry) bool { return !v.matches(e.Name()) })
 	}
 	if dir != v.dir {
 		v.c = cursor{}
@@ -635,9 +629,12 @@ func (v *browserView) open(a *App, dir, sel string) {
 	v.dir, v.items, v.gen = dir, ents, a.gen
 	v.info = make([]string, len(ents))
 	for i, e := range ents {
+		if e.Name() == sel {
+			v.c.sel = i
+		}
 		if e.IsDir() {
-			if sub, err := v.list(a, filepath.Join(dir, e.Name())); err == nil {
-				v.info[i] = fmt.Sprint(len(sub))
+			if sub := v.list(a, filepath.Join(dir, e.Name())); sub.err == nil {
+				v.info[i] = fmt.Sprint(len(sub.entries))
 			} else {
 				v.info[i] = "?"
 			}
@@ -645,15 +642,10 @@ func (v *browserView) open(a *App, dir, sel string) {
 			v.info[i] = human(fi.Size())
 		}
 	}
-	for i, e := range ents {
-		if e.Name() == sel {
-			v.c.sel = i
-		}
-	}
 }
 
-func (v *browserView) style(a *App, m map[string]state.Entry, e os.DirEntry) term.Style {
-	p := filepath.Join(v.dir, e.Name())
+func entryStyle(a *App, p string, e os.DirEntry) term.Style {
+	m := a.managed()
 	ignored := a.st.Ignore.Hides(a.st.IgnoreRel(p), e.IsDir())
 	if e.IsDir() {
 		st, holds := dirStyle(m, p)
@@ -684,28 +676,21 @@ func (v *browserView) style(a *App, m map[string]state.Entry, e os.DirEntry) ter
 // changed, magenta if all are encrypted, green if all match, blue if
 // none. holds is false for none.
 func dirStyle(m map[string]state.Entry, dir string) (st term.Style, holds bool) {
-	n, enc, changed := 0, 0, false
+	style := sBlue
 	for p, e := range m {
 		if !strings.HasPrefix(p, dir+"/") {
 			continue
 		}
-		n++
-		if e.Enc {
-			enc++
-		}
-		if e.Status != state.Same && e.Status != state.Locked {
-			changed = true
+		switch {
+		case e.Status != state.Same && e.Status != state.Locked:
+			return sChanged, true
+		case !e.Enc:
+			style = sGreen
+		case style == sBlue:
+			style = sEnc
 		}
 	}
-	switch {
-	case n == 0:
-		return sBlue, false
-	case changed:
-		return sChanged, true
-	case enc == n:
-		return sEnc, true
-	}
-	return sGreen, true
+	return style, style != sBlue
 }
 
 func (v *browserView) selected() (os.DirEntry, string) {
@@ -716,68 +701,51 @@ func (v *browserView) selected() (os.DirEntry, string) {
 	return nil, ""
 }
 
-func (v *browserView) dirPath() string {
-	if v.dir == "/" {
-		return "/"
-	}
-	return v.dir + "/"
-}
-
 func (v *browserView) Draw(a *App, w, h int) []term.Line {
 	if v.gen != a.gen {
 		v.refresh(a) // files were added, removed or ignored
 	}
 	lw := leftWidth(w)
 	rows := paneRows(h)
-	hd := shortDir(a, v.dirPath())
+	hd := shortDir(a, v.dir)
 	if len(v.items) == 0 {
 		return frame(a, w, h, hd, []term.Line{term.Text(" empty", sDim)}, []term.Line{})
 	}
-	m := a.managed()
 	lines := make([]term.Line, len(v.items))
 	for i, e := range v.items {
-		st := v.style(a, m, e)
+		p := filepath.Join(v.dir, e.Name())
+		st := entryStyle(a, p, e)
 		mark := term.Seg{Text: " ", St: term.Plain}
-		if v.marks[filepath.Join(v.dir, e.Name())] {
+		if v.marks[p] {
 			mark.St = term.Style{FG: -1, BG: cMark}
 		}
 		lines[i] = spread(term.Line{mark, {Text: e.Name(), St: st}}, term.Text(v.info[i]+" ", st), lw)
 	}
 	left := v.c.rows(lines, rows)
 	cur, p := v.selected()
-	return frame(a, w, h, hd, left, v.preview(a, m, cur, p, rows))
+	if cur.IsDir() {
+		return frame(a, w, h, hd, left, v.dirPreview(a, p, rows))
+	}
+	return frame(a, w, h, hd, left, filePreview(p, rows))
 }
 
 // shortDir shows a folder with ~ for home.
 func shortDir(a *App, d string) string {
-	d = strings.TrimSuffix(d, "/")
-	if d == "" {
+	if d == "" || d == "/" {
 		return "/"
 	}
-	return a.st.M.Short(d) + "/"
-}
-
-// preview shows a folder listing or the start of a file.
-func (v *browserView) preview(a *App, m map[string]state.Entry, cur os.DirEntry, p string, rows int) []term.Line {
-	if cur.IsDir() {
-		return v.dirPreview(a, m, p, rows)
-	}
-	return filePreview(p, rows)
+	return strings.TrimSuffix(a.st.M.Short(d), "/") + "/"
 }
 
 // dirPreview lists a folder, hiding what v hides.
-func (v *browserView) dirPreview(a *App, m map[string]state.Entry, p string, rows int) []term.Line {
-	ents, err := v.list(a, p)
-	if err != nil {
-		return []term.Line{term.Text(err.Error(), sDim)}
+func (v *browserView) dirPreview(a *App, p string, rows int) []term.Line {
+	listing := v.list(a, p)
+	if listing.err != nil {
+		return []term.Line{term.Text(listing.err.Error(), sDim)}
 	}
-	sub := &browserView{dir: p}
 	out := []term.Line{} // never nil: nil would drop the right pane
-	for i, e := range ents {
-		if i >= rows {
-			break
-		}
-		out = append(out, term.Text(" "+e.Name(), sub.style(a, m, e)))
+	for _, e := range listing.entries[:min(rows, len(listing.entries))] {
+		out = append(out, term.Text(" "+e.Name(), entryStyle(a, filepath.Join(p, e.Name()), e)))
 	}
 	return out
 }
@@ -790,16 +758,12 @@ func filePreview(p string, rows int) []term.Line {
 		return []term.Line{term.Text(err.Error(), sDim)}
 	}
 	defer f.Close()
-	buf := make([]byte, 64<<10)
-	n, _ := io.ReadFull(f, buf)
-	buf = buf[:n]
+	buf, _ := io.ReadAll(io.LimitReader(f, 64<<10))
 	if bytes.IndexByte(buf, 0) >= 0 {
 		return []term.Line{term.Text("binary", sDim)}
 	}
-	for i, l := range strings.Split(string(buf), "\n") {
-		if i >= rows {
-			break
-		}
+	lines := strings.Split(string(buf), "\n")
+	for _, l := range lines[:min(rows, len(lines))] {
 		out = append(out, term.Text(l, term.Plain))
 	}
 	return out
@@ -814,13 +778,8 @@ func (v *browserView) targets(cur string) []string {
 		}
 		return []string{cur}
 	}
-	var all []string
-	for p := range v.marks {
-		all = append(all, p)
-	}
-	sort.Strings(all)
 	var out []string
-	for _, p := range all {
+	for _, p := range slices.Sorted(maps.Keys(v.marks)) {
 		if len(out) > 0 {
 			if _, in := paths.Under(out[len(out)-1], p); in {
 				continue
@@ -832,8 +791,8 @@ func (v *browserView) targets(cur string) []string {
 }
 
 func (v *browserView) addSelection(a *App, targets []string, mode state.AddMode) {
-	if v.cands {
-		targets = candsUnder(a.cands, targets)
+	if v.kind == browseCandidates {
+		targets = slices.DeleteFunc(slices.Clone(a.cands), func(file string) bool { return !underAny(file, targets) })
 	}
 	if len(targets) == 0 {
 		return
@@ -854,7 +813,7 @@ func (v *browserView) addSelection(a *App, targets []string, mode state.AddMode)
 			}
 		}
 		if mode == state.AddPlain {
-			if sensitive := plan.Secrets(); len(sensitive) > 0 {
+			if sensitive := plan.ReviewSecrets(); len(sensitive) > 0 {
 				for i, path := range sensitive {
 					sensitive[i] = a.st.M.Short(path)
 				}
@@ -865,8 +824,8 @@ func (v *browserView) addSelection(a *App, targets []string, mode state.AddMode)
 				a.push(&confirmView{
 					lines: []string{fmt.Sprintf("%d %s secret: %s", len(sensitive), look, strings.Join(sensitive, ", ")), "Add without encryption? e encrypts instead. [y/e/n]"},
 					keys: map[string]func(){
-						"y": func() { a.pop(); add(state.AddPlain) },
-						"e": func() { a.pop(); a.unlock(func() { add(state.AddEncrypted) }) },
+						"y": func() { add(state.AddPlain) },
+						"e": func() { a.unlock(func() { add(state.AddEncrypted) }) },
 					},
 				})
 				return
@@ -898,12 +857,7 @@ func (v *browserView) Key(a *App, k string) {
 	if v.c.move(k, len(v.items), page(a)) {
 		return
 	}
-	var cur os.DirEntry
-	var p string
-	if v.c.sel < len(v.items) {
-		cur = v.items[v.c.sel]
-		p = filepath.Join(v.dir, cur.Name())
-	}
+	cur, p := v.selected()
 	switch k {
 	case "/":
 		v.typing, v.query = true, ""
@@ -934,9 +888,7 @@ func (v *browserView) Key(a *App, k string) {
 		if cur.IsDir() {
 			v.open(a, p, "")
 		} else if e, ok := a.managed()[p]; ok {
-			if _, d := diffable[e.Status]; d {
-				a.push(newDiffView(a, e, nil))
-			}
+			a.openDiff(e)
 		}
 	case "~":
 		v.open(a, a.st.M.Home, "")
@@ -960,21 +912,15 @@ func (v *browserView) Key(a *App, k string) {
 			v.marks = nil
 			a.toggleIgnore(ts)
 		}
-	case "a":
-		v.addSelection(a, v.targets(p), state.AddPlain)
-	case "e":
-		v.addSelection(a, v.targets(p), state.AddEncrypted)
-	case "E":
-		v.addSelection(a, v.targets(p), state.AddToVault)
+	case "a", "e", "E":
+		mode := map[string]state.AddMode{"a": state.AddPlain, "e": state.AddEncrypted, "E": state.AddToVault}[k]
+		v.addSelection(a, v.targets(p), mode)
 	case "d":
 		ts := v.targets(p)
 		var es []state.Entry
 		for _, e := range a.entries {
-			for _, t := range ts {
-				if e.Local == t || strings.HasPrefix(e.Local, t+"/") {
-					es = append(es, e)
-					break
-				}
+			if underAny(e.Local, ts) {
+				es = append(es, e)
 			}
 		}
 		v.marks = nil
@@ -991,6 +937,10 @@ type confirmView struct {
 	keys  map[string]func()
 }
 
+func (a *App) confirmYes(lines []string, yes func()) {
+	a.push(&confirmView{lines: lines, keys: map[string]func(){"y": yes}})
+}
+
 func (v *confirmView) Draw(a *App, w, h int) []term.Line {
 	var body []term.Line
 	for i, l := range v.lines {
@@ -1005,6 +955,7 @@ func (v *confirmView) Draw(a *App, w, h int) []term.Line {
 
 func (v *confirmView) Key(a *App, k string) {
 	if f, ok := v.keys[k]; ok {
+		a.pop()
 		f()
 		return
 	}
@@ -1019,6 +970,7 @@ type inputView struct {
 	text      []rune
 	details   []string
 	offset    int
+	blankHint string // trim input and keep the prompt open on blank submission
 	done      func(string)
 	alternate func()
 }
@@ -1039,13 +991,20 @@ func (v *inputView) Draw(a *App, w, h int) []term.Line {
 func (v *inputView) Key(a *App, k string) {
 	switch {
 	case k == "enter":
-		v.done(string(v.text))
+		text := string(v.text)
+		if v.blankHint != "" {
+			text = strings.TrimSpace(text)
+			if text == "" {
+				a.say("%s", v.blankHint)
+				return
+			}
+		}
+		a.pop()
+		v.done(text)
 	case k == "esc":
 		a.pop()
-	case k == "backspace":
-		if len(v.text) > 0 {
-			v.text = v.text[:len(v.text)-1]
-		}
+	case k == "backspace" && len(v.text) > 0:
+		v.text = v.text[:len(v.text)-1]
 	case k == "ctrl-u":
 		v.text = nil
 	case k == "pgup" && len(v.details) > 0:
@@ -1053,6 +1012,7 @@ func (v *inputView) Key(a *App, k string) {
 	case k == "pgdn" && len(v.details) > 0:
 		v.offset = min(len(v.details), v.offset+max(1, page(a)-1))
 	case k == "ctrl-p" && v.alternate != nil:
+		a.pop()
 		v.alternate()
 	case utf8.RuneCountInString(k) == 1:
 		v.text = append(v.text, []rune(k)...)

@@ -8,15 +8,16 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 )
 
 type gitStatus struct {
-	remote, ref, head string
-	behind, ahead     bool
-	changes           []string
-	conflicts         gitConflicts
+	branch, head, upstream string
+	behind, ahead          bool
+	changes                []string
+	conflicts              gitConflicts
 }
 
 func (s gitStatus) needsUpdate() bool { return s.behind || len(s.conflicts) > 0 }
@@ -134,53 +135,42 @@ func (repo gitCheckout) fetch(ctx context.Context) error {
 }
 
 func (repo gitCheckout) status() (gitStatus, error) {
-	var status gitStatus
 	ctx := context.Background()
 	exists, err := repo.exists()
 	if err != nil || !exists {
-		return status, err
+		return gitStatus{}, err
 	}
-	changes, err := repo.run(ctx, "status", "--porcelain=v1", "--no-renames", "--untracked-files=all", "-z")
+	out, err := repo.run(ctx, "status", "--porcelain=v2", "--branch", "--ahead-behind", "--no-renames", "--untracked-files=all", "-z")
+	if err != nil {
+		return gitStatus{}, err
+	}
+	status, err := parseGitStatus(out)
 	if err != nil {
 		return status, err
 	}
-	files := gitPaths(changes)
-	for _, file := range files {
-		switch file[:2] {
-		case "DD", "AU", "UD", "UA", "DU", "AA", "UU":
-			status.conflicts = append(status.conflicts, file[3:])
+	if status.upstream == "" && status.branch != "(detached)" {
+		// Git omits the upstream header when the configured branch has no
+		// tracking mapping. Keep that distinct from a local-only branch.
+		_, err := repo.run(ctx, "config", "--get", "branch."+status.branch+".merge")
+		if err == nil {
+			return status, fmt.Errorf("Git branch %q has no upstream tracking ref", status.branch)
+		}
+		if !gitExitOne(err) {
+			return status, err
 		}
 	}
-	status.remote, status.ref, err = repo.upstream(ctx)
-	if err != nil || status.ref == "" {
-		return status, err
-	}
-	status.changes = files
-	counts, err := repo.run(ctx, "rev-list", "--left-right", "--count", "HEAD...@{upstream}")
-	if err != nil {
-		return status, err
-	}
-	ahead, behind, ok := strings.Cut(strings.TrimSpace(counts), "\t")
-	if !ok {
-		return status, fmt.Errorf("git rev-list returned unexpected counts: %q", counts)
-	}
-	status.ahead, status.behind = ahead != "0", behind != "0"
 	if !status.behind {
-		if status.needsPush() {
-			status.head, err = repo.run(ctx, "rev-parse", "--verify", "HEAD")
-			status.head = strings.TrimSpace(status.head)
-		}
-		return status, err
+		return status, nil
 	}
 
 	// A file needs attention if upstream changed it since the common
 	// commit and HEAD still holds a different version of it.
 	diff := []string{"diff", "--name-only", "--no-renames", "-z"}
-	incoming, err := repo.run(ctx, append(diff, "--merge-base", "HEAD", "@{upstream}", "--")...)
+	incoming, err := repo.run(ctx, append(diff, "--merge-base", status.head, "@{upstream}", "--")...)
 	if err != nil || incoming == "" {
 		return status, err
 	}
-	different, err := repo.run(ctx, append(diff, "HEAD", "@{upstream}", "--")...)
+	different, err := repo.run(ctx, append(diff, status.head, "@{upstream}", "--")...)
 	if err != nil {
 		return status, err
 	}
@@ -193,6 +183,64 @@ func (repo gitCheckout) status() (gitStatus, error) {
 	}
 	slices.Sort(status.conflicts)
 	status.conflicts = slices.Compact(status.conflicts)
+	return status, nil
+}
+
+func parseGitStatus(out string) (gitStatus, error) {
+	var status gitStatus
+	counts := false
+	for _, record := range gitPaths(out) {
+		kind, body, _ := strings.Cut(record, " ")
+		switch kind {
+		case "#":
+			key, value, _ := strings.Cut(body, " ")
+			switch key {
+			case "branch.oid":
+				status.head = value
+			case "branch.head":
+				status.branch = value
+			case "branch.upstream":
+				status.upstream = value
+			case "branch.ab":
+				ahead, behind, _ := strings.Cut(value, " ")
+				a, err := strconv.Atoi(ahead)
+				b, err2 := strconv.Atoi(behind)
+				if err != nil || err2 != nil || a < 0 || b > 0 {
+					return gitStatus{}, fmt.Errorf("unexpected Git ahead and behind counts %q", value)
+				}
+				status.ahead, status.behind, counts = a > 0, b < 0, true
+			}
+		case "1", "u":
+			// Split only the metadata fields so spaces and newlines in
+			// paths survive. Renames are disabled for this status call.
+			n := 8
+			if kind == "u" {
+				n = 10
+			}
+			fields := strings.SplitN(body, " ", n)
+			if len(fields) != n || len(fields[0]) != 2 || fields[n-1] == "" {
+				return gitStatus{}, fmt.Errorf("unexpected Git file status %q", record)
+			}
+			path := fields[n-1]
+			status.changes = append(status.changes, strings.ReplaceAll(fields[0], ".", " ")+" "+path)
+			if kind == "u" {
+				status.conflicts = append(status.conflicts, path)
+			}
+		case "?":
+			status.changes = append(status.changes, "?? "+body)
+		default:
+			return gitStatus{}, fmt.Errorf("unexpected Git status record %q", record)
+		}
+	}
+	if status.head == "" || status.branch == "" {
+		return gitStatus{}, errors.New("Git status did not report the checkout branch")
+	}
+	if status.upstream != "" && !counts {
+		return gitStatus{}, fmt.Errorf("cannot compare Git checkout with upstream %q", status.upstream)
+	}
+	if status.upstream == "" {
+		status.changes = nil
+	}
 	return status, nil
 }
 

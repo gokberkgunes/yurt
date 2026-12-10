@@ -449,8 +449,9 @@ const (
 
 // AddPlan holds the exact files found for a selection and its first lookup error.
 type AddPlan struct {
-	files []string
-	err   error
+	files           []string
+	err             error
+	reviewedSecrets map[string]bool
 }
 
 // PlanAdd expands a selection into a deduplicated list of files.
@@ -468,18 +469,22 @@ func (s *Store) PlanAdd(targets []string, managed map[string]Entry) AddPlan {
 	return plan
 }
 
-// Secrets lists the planned files that look secret.
-func (p AddPlan) Secrets() []string {
+// ReviewSecrets records the files named in the plain Add warning.
+func (p *AddPlan) ReviewSecrets() []string {
+	p.reviewedSecrets = make(map[string]bool)
 	var out []string
 	for _, file := range p.files {
 		if LooksSecret(file) {
+			p.reviewedSecrets[file] = true
 			out = append(out, file)
 		}
 	}
 	return out
 }
 
-// ApplyAdd adds the planned files and reports the first failure, if any.
+var errUnreviewedSecret = errors.New("unreviewed secret")
+
+// ApplyAdd adds the planned files and reports any new secret warnings or the first failure.
 func (s *Store) ApplyAdd(plan AddPlan, mode AddMode, managed map[string]Entry) (int, error) {
 	if (mode == AddEncrypted && s.Key == nil) || (mode == AddToVault && s.vault == nil) {
 		return 0, errLocked
@@ -487,14 +492,25 @@ func (s *Store) ApplyAdd(plan AddPlan, mode AddMode, managed map[string]Entry) (
 	if mode != AddToVault && s.VaultLocked() {
 		return 0, errors.New("vault locked: unlock first")
 	}
-	var added []string
+	var added, skippedSecrets []string
 	err := plan.err
 	for _, file := range plan.files {
-		if e := s.addFile(file, mode, managed); e == nil {
+		e := s.addFile(file, mode, managed, plan.reviewedSecrets[file])
+		switch {
+		case e == nil:
 			added = append(added, file)
-		} else if err == nil {
+		case e == errUnreviewedSecret:
+			skippedSecrets = append(skippedSecrets, s.M.Short(file))
+		case err == nil:
 			err = e
 		}
+	}
+	if len(skippedSecrets) > 0 {
+		warning := fmt.Errorf("new secret content in %s. Add with encryption", strings.Join(skippedSecrets, ", "))
+		if err != nil {
+			warning = fmt.Errorf("%s. %w", warning, err)
+		}
+		return len(added), warning
 	}
 	if mode == AddToVault && len(added) > 0 {
 		return s.finishVaultAdd(added, err)
@@ -558,6 +574,26 @@ func (s *Store) Files(local string, managed map[string]Entry) ([]string, error) 
 // LooksSecret guesses, from the name or the first bytes, whether a file
 // holds a secret that should not go in the repo unencrypted.
 func LooksSecret(p string) bool {
+	if secretName(p) {
+		return true
+	}
+	f, err := os.Open(p)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	var buf [secretProbeSize]byte
+	n, _ := f.Read(buf[:])
+	return secretContents(buf[:n])
+}
+
+const secretProbeSize = 4096
+
+func secretContents(data []byte) bool {
+	return bytes.Contains(data[:min(len(data), secretProbeSize)], []byte("PRIVATE KEY"))
+}
+
+func secretName(p string) bool {
 	name := strings.ToLower(filepath.Base(p))
 	if strings.HasPrefix(name, "id_") && !strings.HasSuffix(name, ".pub") {
 		return true
@@ -575,17 +611,10 @@ func LooksSecret(p string) bool {
 			return true
 		}
 	}
-	f, err := os.Open(p)
-	if err != nil {
-		return false
-	}
-	defer f.Close()
-	buf := make([]byte, 4096)
-	n, _ := f.Read(buf)
-	return bytes.Contains(buf[:n], []byte("PRIVATE KEY"))
+	return false
 }
 
-func (s *Store) addFile(local string, mode AddMode, managed map[string]Entry) error {
+func (s *Store) addFile(local string, mode AddMode, managed map[string]Entry, reviewedSecret bool) error {
 	_, tracked := managed[local]
 	_, vaulted := s.vault[local]
 	if tracked || vaulted {
@@ -614,6 +643,9 @@ func (s *Store) addFile(local string, mode AddMode, managed map[string]Entry) er
 	f, err := s.readAddFile(local)
 	if err != nil {
 		return err
+	}
+	if !enc && !reviewedSecret && (secretName(local) || secretContents(f.data)) {
+		return errUnreviewedSecret
 	}
 	if err := s.writeRepo(rel, f.data, enc, f.mode, f.mtime); err != nil {
 		return err

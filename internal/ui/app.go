@@ -285,12 +285,7 @@ func (a *App) unlock(then func()) {
 		return
 	}
 	if !crypt.Exists(a.keyPath) {
-		a.push(&confirmView{
-			lines: []string{"No age key.", "Make one? [y/n]"},
-			keys: map[string]func(){
-				"y": func() { a.pop(); a.newKey(then) },
-			},
-		})
+		a.confirmYes([]string{"No age key.", "Make one? [y/n]"}, func() { a.newKey(then) })
 		return
 	}
 	if p, ok := a.cmdPassphrase(); ok {
@@ -304,7 +299,6 @@ func (a *App) unlock(then func()) {
 		a.fail(fmt.Errorf("passphrase_command: %v", err)) // then ask
 	}
 	a.push(&inputView{label: "Passphrase", hidden: true, done: func(p string) {
-		a.pop()
 		k, err := crypt.Load(a.keyPath, p)
 		if err != nil {
 			a.fail(err)
@@ -345,13 +339,11 @@ func (a *App) newKey(then func()) {
 // askNew asks for a new passphrase twice, then runs done with it.
 func (a *App) askNew(done func(p string)) {
 	a.push(&inputView{label: "New passphrase", hidden: true, done: func(p1 string) {
-		a.pop()
 		if p1 == "" {
 			a.fail(errors.New("empty passphrase"))
 			return
 		}
 		a.push(&inputView{label: "Repeat", hidden: true, done: func(p2 string) {
-			a.pop()
 			if p1 != p2 {
 				a.fail(errors.New("passphrases differ"))
 				return

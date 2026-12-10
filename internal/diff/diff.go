@@ -159,13 +159,7 @@ type Line struct {
 // row.
 func Words(repo, local string) []Row {
 	var rows []Row
-	for _, l := range walk(repo, local, func(del, ins []string) []Line {
-		var out []Line
-		for _, r := range block(del, ins) {
-			out = append(out, Line{Eq, r})
-		}
-		return out
-	}) {
+	for _, l := range walk(repo, local, mixed) {
 		rows = append(rows, l.Row)
 	}
 	return rows
@@ -203,8 +197,8 @@ func Ops(a, b []string) []Piece {
 	return out
 }
 
-// walk diffs lines and hands each block of changed lines to blk.
-func walk(repo, local string, blk func(del, ins []string) []Line) []Line {
+// walk diffs lines, then renders the word changes in each changed block.
+func walk(repo, local string, render func([]op) []Line) []Line {
 	ops := lineOps(lines(repo), lines(local))
 	// Which ops to show.
 	show := make([]bool, len(ops))
@@ -240,42 +234,43 @@ func walk(repo, local string, blk func(del, ins []string) []Line) []Line {
 			}
 			i++
 		}
-		rows = append(rows, blk(del, ins)...)
+		rows = append(rows, changedLines(del, ins, render)...)
 	}
 	return rows
 }
 
+// changedLines aligns words in a changed block and falls back to whole lines.
+func changedLines(del, ins []string, render func([]op) []Line) []Line {
+	if len(del) > 0 && len(ins) > 0 {
+		ops := myers(words(strings.Join(del, "\n")), words(strings.Join(ins, "\n")))
+		if ops != nil {
+			return render(compact(ops))
+		}
+	}
+	var out []Line
+	for _, l := range del {
+		out = append(out, Line{Repo, Row{{l, Repo}}})
+	}
+	for _, l := range ins {
+		out = append(out, Line{Local, Row{{l, Local}}})
+	}
+	return out
+}
+
 // sides makes the old lines, then the new ones, each with its changed
 // words marked.
-func sides(del, ins []string) []Line {
-	var ops []op
-	if len(del) > 0 && len(ins) > 0 {
-		ops = myers(words(strings.Join(del, "\n")), words(strings.Join(ins, "\n")))
-	}
-	if ops == nil { // all new, all gone, or too different
-		var out []Line
-		for _, l := range del {
-			out = append(out, Line{Repo, Row{{l, Repo}}})
-		}
-		for _, l := range ins {
-			out = append(out, Line{Local, Row{{l, Local}}})
-		}
-		return out
-	}
-	ops = compact(ops)
+func sides(ops []op) []Line {
 	side := func(k Kind) []Line {
 		out := []Line{{k, nil}}
 		for _, o := range ops {
 			if o.kind != Eq && o.kind != k {
 				continue
 			}
-			cur := &out[len(out)-1].Row
 			if o.text == "\n" {
 				out = append(out, Line{k, nil})
-			} else if n := len(*cur); n > 0 && (*cur)[n-1].Kind == o.kind {
-				(*cur)[n-1].Text += o.text
 			} else {
-				*cur = append(*cur, Piece{o.text, o.kind})
+				cur := &out[len(out)-1].Row
+				*cur = appendPiece(*cur, o)
 			}
 		}
 		return out
@@ -283,42 +278,32 @@ func sides(del, ins []string) []Line {
 	return append(side(Repo), side(Local)...)
 }
 
-func block(del, ins []string) []Row {
-	if len(del) == 0 || len(ins) == 0 {
-		var rows []Row
-		for _, l := range del {
-			rows = append(rows, Row{{l, Repo}})
-		}
-		for _, l := range ins {
-			rows = append(rows, Row{{l, Local}})
-		}
-		return rows
-	}
-	ops := myers(words(strings.Join(del, "\n")), words(strings.Join(ins, "\n")))
-	if ops == nil {
-		return append(block(del, nil), block(nil, ins)...)
-	}
-	ops = compact(ops)
-	var rows []Row
+// mixed puts removed and added words on the same lines.
+func mixed(ops []op) []Line {
+	var rows []Line
 	var cur Row
 	for _, o := range ops {
 		if o.text == "\n" {
 			if o.kind == Eq || len(cur) > 0 {
-				rows = append(rows, cur)
+				rows = append(rows, Line{Eq, cur})
 				cur = nil
 			}
 			continue
 		}
-		if n := len(cur); n > 0 && cur[n-1].Kind == o.kind {
-			cur[n-1].Text += o.text
-		} else {
-			cur = append(cur, Piece{o.text, o.kind})
-		}
+		cur = appendPiece(cur, o)
 	}
 	if len(cur) > 0 {
-		rows = append(rows, cur)
+		rows = append(rows, Line{Eq, cur})
 	}
 	return rows
+}
+
+func appendPiece(row Row, o op) Row {
+	if n := len(row); n > 0 && row[n-1].Kind == o.kind {
+		row[n-1].Text += o.text
+		return row
+	}
+	return append(row, Piece{o.text, o.kind})
 }
 
 // compact joins changes split by equal text that could sit on either side

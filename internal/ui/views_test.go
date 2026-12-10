@@ -3,6 +3,7 @@ package ui
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -28,6 +29,46 @@ func TestCursorHighlightPreservesMark(t *testing.T) {
 	}
 }
 
+func TestBrowserRefreshesLinkedFolderListing(t *testing.T) {
+	home, target := t.TempDir(), t.TempDir()
+	link := filepath.Join(home, "linked")
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+	write := func(name string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(target, name), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("first")
+	write("ignored")
+	a := &App{st: &state.Store{M: paths.Mapper{Home: home}, Ignore: paths.NewIgnore([]string{"ignored"})}}
+	v := &browserView{root: home}
+	check := func(count string, names ...string) {
+		t.Helper()
+		if len(v.items) != 1 || !v.items[0].IsDir() || v.info[0] != count {
+			t.Fatalf("want linked folder with count %s, got %v with counts %v", count, v.items, v.info)
+		}
+		var preview []string
+		for _, line := range v.dirPreview(a, link, 10) {
+			preview = append(preview, strings.TrimSpace(line[0].Text))
+		}
+		if !slices.Equal(preview, names) {
+			t.Fatalf("preview %v, want %v", preview, names)
+		}
+	}
+	v.open(a, home, "")
+	write("second")
+	check("1", "first")
+	v.refresh(a)
+	check("2", "first", "second")
+	v.open(a, link, "")
+	if v.dir != link || len(v.items) != 2 {
+		t.Fatalf("want two visible entries inside the symlink, got %s %v", v.dir, v.items)
+	}
+}
+
 func TestAddUsesFilesFromSecretWarning(t *testing.T) {
 	for _, tc := range []struct {
 		name, choice string
@@ -43,10 +84,10 @@ func TestAddUsesFilesFromSecretWarning(t *testing.T) {
 			if err := os.MkdirAll(dir, 0o700); err != nil {
 				t.Fatal(err)
 			}
-			write := func(name string) string {
+			write := func(name, contents string) string {
 				t.Helper()
 				p := filepath.Join(dir, name)
-				if err := os.WriteFile(p, []byte("PRIVATE KEY"), 0o600); err != nil {
+				if err := os.WriteFile(p, []byte(contents), 0o600); err != nil {
 					t.Fatal(err)
 				}
 				return p
@@ -65,22 +106,38 @@ func TestAddUsesFilesFromSecretWarning(t *testing.T) {
 				cfgPath: filepath.Join(root, "yurt.conf"),
 				views:   []View{v},
 			}
-			original := write("original.conf")
+			original := write("original.conf", "PRIVATE KEY")
+			ordinary := write("ordinary.conf", "regular settings")
+			changed := write("settings.conf", "regular settings")
 			v.addSelection(a, []string{dir, original}, state.AddPlain)
 			prompt, ok := a.top().(*confirmView)
 			if !ok || !strings.HasPrefix(prompt.lines[0], "1 looks secret:") {
 				t.Fatalf("want a single secret warning, got %#v", a.top())
 			}
-			late := write("late.conf")
+			late := write("late.conf", "PRIVATE KEY")
+			write("settings.conf", "PRIVATE KEY")
 			prompt.Key(a, tc.choice)
-			if len(a.entries) != 1 || a.entries[0].Local != original || a.entries[0].Enc != tc.encrypted {
-				t.Fatalf("want only the reviewed file, got %+v and %q", a.entries, a.msg)
+			want := []string{ordinary, original}
+			if tc.encrypted {
+				want = append(want, changed)
+			} else if !a.msgErr || !strings.Contains(a.msg, "new secret content in ~/app/settings.conf") {
+				t.Fatalf("want a warning about the changed file, got %q", a.msg)
+			}
+			var got []string
+			for _, entry := range a.entries {
+				if entry.Enc != tc.encrypted {
+					t.Fatalf("unexpected encryption state: %+v", entry)
+				}
+				got = append(got, entry.Local)
+			}
+			if !slices.Equal(got, want) {
+				t.Fatalf("added %v, want %v", got, want)
 			}
 			if _, err := os.Stat(late); err != nil {
 				t.Fatal(err)
 			}
-			if files, err := os.ReadDir(filepath.Join(repo, "app")); err != nil || len(files) != 1 {
-				t.Fatalf("want one repo file, got %v and %v", files, err)
+			if files, err := os.ReadDir(filepath.Join(repo, "app")); err != nil || len(files) != len(want) {
+				t.Fatalf("want %d repo files, got %v and %v", len(want), files, err)
 			}
 		})
 	}

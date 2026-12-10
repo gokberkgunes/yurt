@@ -15,6 +15,34 @@ import (
 	"yurt/internal/state"
 )
 
+func TestParseGitStatus(t *testing.T) {
+	const path = " file with\na newline"
+	head := strings.Join([]string{
+		"# branch.oid abc123",
+		"# branch.head local",
+		"# branch.upstream other/main",
+	}, "\x00") + "\x00"
+	out := head + "# branch.ab +1 -2\x00" + strings.Join([]string{
+		"1 .M N... 100644 100644 100644 abc123 abc123 " + path,
+		"u UU N... 100644 100644 100644 100644 abc123 abc123 abc123 conflicted file",
+		"? new file",
+	}, "\x00") + "\x00"
+	status, err := parseGitStatus(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if status.head != "abc123" || status.branch != "local" || status.upstream != "other/main" || !status.ahead || !status.behind {
+		t.Fatalf("unexpected branch status: %+v", status)
+	}
+	if !slices.Equal(status.changes, []string{" M " + path, "UU conflicted file", "?? new file"}) ||
+		!slices.Equal(status.conflicts, []string{"conflicted file"}) {
+		t.Fatalf("unexpected file status: %+v", status)
+	}
+	if _, err := parseGitStatus(head); err == nil {
+		t.Fatal("expected an error when the configured upstream could not be compared")
+	}
+}
+
 func TestGitSyncSkipsOnlyPendingPaths(t *testing.T) {
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git is unavailable")
