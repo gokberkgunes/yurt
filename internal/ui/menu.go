@@ -20,8 +20,19 @@ type menuView struct{ c cursor }
 
 type menuItem struct {
 	label string
+	style *term.Style
 	do    func(a *App)
 	prev  func(a *App, rows int) []term.Line // right pane, nil for none
+}
+
+func (a *App) syncItem() menuItem {
+	if a.gitStatus.needsUpdate() {
+		return menuItem{label: "Git & Sync", style: &sRed, do: (*App).sync, prev: syncPreview}
+	}
+	if a.gitStatus.needsPush() {
+		return menuItem{label: "Git Push", style: &sGreen, do: (*App).openGitPush, prev: syncPreview}
+	}
+	return menuItem{label: "Sync", do: (*App).sync, prev: syncPreview}
 }
 
 func (v *menuView) items(a *App) []menuItem {
@@ -30,12 +41,12 @@ func (v *menuView) items(a *App) []menuItem {
 		mode, modeText = "User mode", []string{"Files in your home."}
 	}
 	return []menuItem{
+		a.syncItem(),
 		{label: "Status", do: func(a *App) { a.push(&homeView{}) }, prev: statusPreview},
 		{label: "Tracked", do: func(a *App) { a.push(trackedView(a)) }, prev: func(a *App, rows int) []term.Line {
 			b := &browserView{showAdded: true, only: onlySet(a.trackedPaths(), a.startDir())}
 			return b.dirPreview(a, a.managed(), a.startDir(), rows)
 		}},
-		{label: "Sync", do: (*App).sync, prev: syncPreview},
 		{label: "Add files", do: func(a *App) { a.push(newBrowser(a, a.startDir())) }, prev: func(a *App, rows int) []term.Line {
 			return (&browserView{}).defaults(a).dirPreview(a, a.managed(), a.startDir(), rows)
 		}},
@@ -75,8 +86,26 @@ func statusPreview(a *App, rows int) []term.Line {
 
 // syncPreview lists what a sync would go through.
 func syncPreview(a *App, rows int) []term.Line {
+	if a.gitFetch != nil {
+		return textLines([]string{gitFetchingMessage})
+	}
+	if err := errors.Join(a.gitFetchErr, a.gitErr); err != nil {
+		return []term.Line{term.Text(" "+err.Error(), sRed)}
+	}
+	if !a.gitStatus.needsUpdate() && a.gitStatus.needsPush() {
+		return []term.Line{term.Text(" "+a.gitStatus.pushNotice(), sGreen)}
+	}
 	var out []term.Line
+	if notice := a.gitStatus.updateNotice(); notice != "" {
+		out = append(out, term.Text(" "+notice, sRed))
+	}
+	if notice := a.gitStatus.pushNotice(); notice != "" {
+		out = append(out, term.Text(" "+notice, sRed))
+	}
 	for _, e := range a.entries {
+		if !e.Vault && a.gitStatus.conflicts.blocks(e.Rel) {
+			continue
+		}
 		switch e.Status {
 		case state.LocalNewer, state.RepoNewer, state.Differ, state.Missing:
 			label, st := statusLabel(e.Status)
@@ -94,7 +123,11 @@ func (v *menuView) Draw(a *App, w, h int) []term.Line {
 	rows := paneRows(h)
 	var lines []term.Line
 	for _, it := range items {
-		lines = append(lines, term.Text(" "+it.label, term.Plain))
+		style := term.Plain
+		if it.style != nil {
+			style = *it.style
+		}
+		lines = append(lines, term.Text(" "+it.label, style))
 	}
 	left := v.c.rows(fitAll(lines, leftWidth(w)), rows)
 	right := []term.Line{}
@@ -105,7 +138,7 @@ func (v *menuView) Draw(a *App, w, h int) []term.Line {
 }
 
 func (v *menuView) Hints(a *App) []string {
-	return []string{"j/k: move", "l: open", "q: quit"}
+	return []string{"j/k: move", "l: open", "s: sync", "q: quit"}
 }
 
 func (v *menuView) Key(a *App, k string) {
@@ -114,6 +147,8 @@ func (v *menuView) Key(a *App, k string) {
 		return
 	}
 	switch k {
+	case "s":
+		a.sync()
 	case "enter", "l", "right":
 		if v.c.sel < len(items) {
 			items[v.c.sel].do(a)

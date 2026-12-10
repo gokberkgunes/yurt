@@ -43,6 +43,7 @@ type Term struct {
 	W, H   int
 	keys   chan string
 	resize chan os.Signal
+	wake   chan struct{}
 
 	mu     sync.Mutex
 	cond   *sync.Cond
@@ -58,6 +59,7 @@ func Open() (*Term, error) {
 	}
 	t.keys = make(chan string, 64)
 	t.resize = make(chan os.Signal, 1)
+	t.wake = make(chan struct{}, 1)
 	signal.Notify(t.resize, unix.SIGWINCH)
 	go t.read()
 	return t, nil
@@ -121,13 +123,23 @@ func (t *Term) Suspend(fn func() error) error {
 	return err
 }
 
-// Next waits for a key. It returns "" after a resize.
+// Wake requests a redraw from a background task.
+func (t *Term) Wake() {
+	select {
+	case t.wake <- struct{}{}:
+	default:
+	}
+}
+
+// Next waits for a key. It returns "" after a resize or redraw request.
 func (t *Term) Next() string {
 	select {
 	case k := <-t.keys:
 		return k
 	case <-t.resize:
 		t.size()
+		return ""
+	case <-t.wake:
 		return ""
 	}
 }

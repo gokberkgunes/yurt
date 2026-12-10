@@ -297,30 +297,43 @@ type syncRun struct {
 }
 
 func (a *App) sync() {
-	if !a.conf().TrustMtime {
-		a.scan(true) // read everything, not only what changed size or time
+	a.finishGitFetch()
+	if a.gitFetch != nil {
+		a.say(gitFetchingMessage)
+		return
 	}
+	if a.gitFetchErr != nil {
+		a.fail(a.gitFetchErr)
+		return
+	}
+	a.refreshGit()
+	if a.gitErr != nil {
+		a.fail(a.gitErr)
+		return
+	}
+	a.reviewSync()
+}
+
+func (a *App) reviewSync() {
+	a.scan(!a.conf().TrustMtime)
+	var queue []state.Entry
 	for _, e := range a.entries {
+		if !e.Vault && a.gitStatus.conflicts.blocks(e.Rel) {
+			continue
+		}
 		if e.Status == state.Locked && a.st.Key == nil {
 			a.unlock(a.sync)
 			return
 		}
-	}
-	var queue []state.Entry
-	for _, e := range a.entries {
 		switch e.Status {
 		case state.LocalNewer, state.RepoNewer, state.Differ, state.Missing:
 			queue = append(queue, e)
 		}
 	}
 	if len(queue) == 0 {
-		a.say("nothing to sync")
+		a.reportSync("nothing to sync")
 		return
 	}
-	a.runSync(queue)
-}
-
-func (a *App) runSync(queue []state.Entry) {
 	(&syncRun{queue: queue}).show(a)
 }
 
@@ -346,11 +359,24 @@ func (r *syncRun) show(a *App) {
 
 func (r *syncRun) finish(a *App) {
 	a.rescan()
-	switch {
-	case r.fail > 0:
-		a.fail(fmt.Errorf("synced %d, failed %d: %v", r.ok, r.fail, r.first))
-	default:
-		a.say("synced %d", r.ok)
+	a.refreshGit()
+	if r.fail > 0 {
+		a.reportSync(fmt.Sprintf("synced %d, failed %d: %v", r.ok, r.fail, r.first))
+		a.msgErr = true
+		return
+	}
+	a.reportSync(fmt.Sprintf("synced %d", r.ok))
+}
+
+func (a *App) reportSync(summary string) {
+	if notice := a.gitStatus.pushNotice(); notice != "" {
+		a.fail(fmt.Errorf("%s, %s", summary, notice))
+	} else if notice := a.gitStatus.updateNotice(); notice != "" {
+		a.fail(fmt.Errorf("%s, %s", summary, notice))
+	} else if a.gitErr != nil {
+		a.fail(fmt.Errorf("%s, %w", summary, a.gitErr))
+	} else {
+		a.say("%s", summary)
 	}
 }
 

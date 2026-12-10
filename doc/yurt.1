@@ -24,7 +24,7 @@ Changes made outside yurt show when its window gets focus back
 Screens:
 .TP
 .B Menu
-The main page: status, tracked, sync, add files, encryption, edit config,
+The main page: sync, status, tracked, add files, encryption, edit config,
 system or user mode, quit.
 The right side previews each one.
 .TP
@@ -76,7 +76,7 @@ Quit now.
 Open the list.
 .TP
 .B s
-Sync, asking for each change.
+Open Sync.
 .TP
 .B b
 Browser.
@@ -233,6 +233,29 @@ Can't be read.
 .B could be added
 New files next to ones you manage.
 Opens in the browser, showing only those files and their folders.
+.SH GIT SYNC
+If the repo is a Git checkout with an upstream branch, yurt fetches once
+in the background at startup.
+.B Sync
+turns red and reads
+.B "Git & Sync"
+when upstream commits are pending or the checkout has conflicts.
+Pull and resolve conflicts in Git.
+Yurt skips affected files and reviews the others.
+A failed fetch stops the review for that session.
+.PP
+After review, yurt warns when there are changes to commit or push.
+Once the checkout is up to date, pending local changes or commits show as green
+.BR "Git Push" .
+Open it to review the files and enter a commit message. Press
+.B enter
+to commit, then
+.B y
+to push. Press
+.B ctrl\-p
+to push existing commits while reviewing files, or
+.B s
+from the main menu to start Sync.
 .SH COLORS
 .TP
 .B Diff

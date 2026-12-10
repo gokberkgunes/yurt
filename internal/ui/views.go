@@ -232,7 +232,16 @@ func (v *browserView) refresh(a *App) {
 	v.open(a, v.dir, name)
 }
 
-func (v *inputView) Hints(a *App) []string { return []string{"enter: ok", "esc: cancel"} }
+func (v *inputView) Hints(a *App) []string {
+	hints := []string{"enter: ok", "esc: cancel"}
+	if len(v.details) > 0 {
+		hints = append(hints, "pgup/pgdn: files")
+	}
+	if v.alternate != nil {
+		hints = append(hints, "ctrl-p: push existing commits")
+	}
+	return hints
+}
 
 func (v *homeView) Draw(a *App, w, h int) []term.Line {
 	rows := v.rowsFor(a)
@@ -1030,10 +1039,13 @@ func (v *confirmView) Key(a *App, k string) {
 }
 
 type inputView struct {
-	label  string
-	hidden bool
-	text   []rune
-	done   func(string)
+	label     string
+	hidden    bool
+	text      []rune
+	details   []string
+	offset    int
+	done      func(string)
+	alternate func()
 }
 
 func (v *inputView) Draw(a *App, w, h int) []term.Line {
@@ -1041,9 +1053,12 @@ func (v *inputView) Draw(a *App, w, h int) []term.Line {
 	if v.hidden {
 		shown = ""
 	}
-	return frame(a, w, h, "yurt", []term.Line{{
+	body := []term.Line{{
 		{Text: " " + v.label + ": ", St: sBold}, {Text: shown, St: term.Plain}, {Text: "_", St: sDim},
-	}}, nil)
+	}}
+	rows := paneRows(h) - 1
+	v.offset = min(v.offset, max(0, len(v.details)-rows))
+	return frame(a, w, h, "yurt", append(body, textLines(v.details[v.offset:min(len(v.details), v.offset+rows)])...), nil)
 }
 
 func (v *inputView) Key(a *App, k string) {
@@ -1058,6 +1073,12 @@ func (v *inputView) Key(a *App, k string) {
 		}
 	case k == "ctrl-u":
 		v.text = nil
+	case k == "pgup" && len(v.details) > 0:
+		v.offset = max(0, v.offset-max(1, page(a)-1))
+	case k == "pgdn" && len(v.details) > 0:
+		v.offset = min(len(v.details), v.offset+max(1, page(a)-1))
+	case k == "ctrl-p" && v.alternate != nil:
+		v.alternate()
 	case utf8.RuneCountInString(k) == 1:
 		v.text = append(v.text, []rune(k)...)
 	}

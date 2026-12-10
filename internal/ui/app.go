@@ -2,6 +2,7 @@
 package ui
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -50,21 +51,25 @@ type View interface {
 
 // App is the running program.
 type App struct {
-	t       *term.Term
-	st      *state.Store
-	cfg     config.Config
-	keyPath string
-	cfgPath string
-	host    string // the hostname, read once
-	entries []state.Entry
-	cands   []string
-	views   []View
-	msg     string
-	msgErr  bool
-	quit    bool
-	bg      int
-	gen     int // bumped on every rescan, so views know to refresh
-	byPath  map[string]state.Entry
+	t           *term.Term
+	st          *state.Store
+	cfg         config.Config
+	keyPath     string
+	cfgPath     string
+	host        string // the hostname, read once
+	entries     []state.Entry
+	cands       []string
+	views       []View
+	msg         string
+	msgErr      bool
+	quit        bool
+	bg          int
+	gen         int // bumped on every rescan, so views know to refresh
+	byPath      map[string]state.Entry
+	gitStatus   gitStatus
+	gitFetch    <-chan error
+	gitFetchErr error
+	gitErr      error
 }
 
 // Run starts the TUI.
@@ -98,10 +103,14 @@ func Run() error {
 		return err
 	}
 	defer a.t.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	a.startGitFetch(ctx, a.t.Wake)
 
 	a.views = []View{&menuView{}}
 	a.rescan()
 	for !a.quit && len(a.views) > 0 {
+		a.finishGitFetch()
 		hints := a.conf().Hints // before the bottom line, so a bad file shows
 		h := a.t.H - 1
 		if l, ok := a.top().(lister); ok {
@@ -138,8 +147,11 @@ func Run() error {
 			unfocused = k == "focus-out"
 			// Back in the window: pick up changes made elsewhere. Not in
 			// system mode, where it could ask for a password.
-			if k == "focus-in" && !a.st.System {
-				a.rescan()
+			if k == "focus-in" {
+				a.refreshGit()
+				if !a.st.System {
+					a.rescan()
+				}
 			}
 			continue
 		}
