@@ -34,6 +34,9 @@ func WriteAtomic(path string, data []byte, opts AtomicWriteOptions) error {
 	name := tmp.Name()
 	defer os.Remove(name)
 	_, err = tmp.Write(data)
+	if err == nil {
+		err = tmp.Sync() // else a crash after the rename can leave an empty file
+	}
 	if err := errors.Join(err, tmp.Close()); err != nil {
 		return err
 	}
@@ -47,15 +50,27 @@ func WriteAtomic(path string, data []byte, opts AtomicWriteOptions) error {
 			return err
 		}
 	}
-	if opts.NoReplace {
-		switch err := unix.Renameat2(unix.AT_FDCWD, name, unix.AT_FDCWD, path, unix.RENAME_NOREPLACE); err {
-		case nil:
-			return nil
-		case unix.ENOSYS, unix.EINVAL, unix.EOPNOTSUPP:
-			return os.Link(name, path)
-		default:
-			return &os.LinkError{Op: "rename", Old: name, New: path, Err: err}
-		}
+	if err := publish(name, path, opts.NoReplace); err != nil {
+		return err
 	}
-	return os.Rename(name, path)
+	// Keep the rename itself across a crash.
+	if d, err := os.Open(dir); err == nil {
+		d.Sync()
+		d.Close()
+	}
+	return nil
+}
+
+func publish(name, path string, noReplace bool) error {
+	if !noReplace {
+		return os.Rename(name, path)
+	}
+	switch err := unix.Renameat2(unix.AT_FDCWD, name, unix.AT_FDCWD, path, unix.RENAME_NOREPLACE); err {
+	case nil:
+		return nil
+	case unix.ENOSYS, unix.EINVAL, unix.EOPNOTSUPP:
+		return os.Link(name, path)
+	default:
+		return &os.LinkError{Op: "rename", Old: name, New: path, Err: err}
+	}
 }
