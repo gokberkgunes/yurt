@@ -8,11 +8,13 @@ import (
 	"bytes"
 	"errors"
 	"io"
+	"io/fs"
 	"os"
-	"path/filepath"
 	"strings"
 
 	"filippo.io/age"
+
+	"yurt/internal/fsx"
 )
 
 // Key is an unlocked identity.
@@ -88,32 +90,12 @@ func (k *Key) save(path, pass string, fresh bool) error {
 	if err := w.Close(); err != nil {
 		return err
 	}
-	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return err
+	mode := fs.FileMode(0o600)
+	err = fsx.WriteAtomic(path, buf.Bytes(), fsx.AtomicWriteOptions{Mode: &mode, NoReplace: fresh, CreateParents: true})
+	if fresh && errors.Is(err, fs.ErrExist) {
+		return errors.New("key file exists")
 	}
-	if fresh {
-		if _, err := os.Stat(path); err == nil {
-			return errors.New("key file exists")
-		}
-	}
-	tmp, err := os.CreateTemp(dir, ".key-*")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(tmp.Name())
-	if _, err := tmp.Write(buf.Bytes()); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Chmod(0o600); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	return os.Rename(tmp.Name(), path)
+	return err
 }
 
 // Encrypt encrypts data to the key.

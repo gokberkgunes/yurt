@@ -149,7 +149,7 @@ func (s *Store) putRepo(e Entry, data []byte, mode fs.FileMode, mtime time.Time)
 		s.vault[e.Local] = vfile{data, mode, mtime}
 		return s.saveVault()
 	}
-	return s.writeRepo(e.Rel, e.Local, data, e.Enc, mode, mtime)
+	return s.writeRepo(e.Rel, data, e.Enc, mode, mtime)
 }
 
 func (s *Store) check(e *Entry, full bool) {
@@ -264,18 +264,7 @@ func (s *Store) keepCopy(e Entry, raw, repo []byte) {
 	if st, err := os.Stat(p); err == nil && st.ModTime().Equal(e.RepoMod) && st.Size() == int64(len(repo)) {
 		return
 	}
-	if os.MkdirAll(filepath.Dir(p), 0o700) != nil {
-		return
-	}
-	tmp, err := os.CreateTemp(filepath.Dir(p), ".yurt-*")
-	if err != nil {
-		return
-	}
-	defer os.Remove(tmp.Name())
-	_, err = tmp.Write(repo)
-	if errors.Join(err, tmp.Close(), os.Chtimes(tmp.Name(), e.RepoMod, e.RepoMod)) == nil {
-		os.Rename(tmp.Name(), p)
-	}
+	_ = fsx.WriteAtomic(p, repo, fsx.AtomicWriteOptions{MTime: e.RepoMod, CreateParents: true})
 }
 
 // Repo reads the plain repo content, as this computer gets it.
@@ -317,7 +306,7 @@ func (s *Store) Pair(e Entry) (local, repo []byte, err error) {
 	return local, repo, err
 }
 
-func (s *Store) writeRepo(rel string, local string, plain []byte, enc bool, mode fs.FileMode, mtime time.Time) error {
+func (s *Store) writeRepo(rel string, plain []byte, enc bool, mode fs.FileMode, mtime time.Time) error {
 	data := plain
 	if enc {
 		if s.Key == nil {
@@ -328,29 +317,8 @@ func (s *Store) writeRepo(rel string, local string, plain []byte, enc bool, mode
 			return err
 		}
 	}
-	p := s.repoPath(rel)
-	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
-		return err
-	}
-	tmp, err := os.CreateTemp(filepath.Dir(p), ".yurt-*")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(tmp.Name())
-	if _, err := tmp.Write(data); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	if err := os.Chmod(tmp.Name(), mode|0o600); err != nil {
-		return err
-	}
-	if err := os.Chtimes(tmp.Name(), mtime, mtime); err != nil {
-		return err
-	}
-	return os.Rename(tmp.Name(), p)
+	mode |= 0o600
+	return fsx.WriteAtomic(s.repoPath(rel), data, fsx.AtomicWriteOptions{Mode: &mode, MTime: mtime, CreateParents: true})
 }
 
 // dirMode is the mode for a local folder made by a restore.
@@ -585,7 +553,7 @@ func (s *Store) addFile(local string, enc bool) error {
 	if err != nil {
 		return err
 	}
-	if err := s.writeRepo(rel, local, data, enc, info.Mode, info.MTime); err != nil {
+	if err := s.writeRepo(rel, data, enc, info.Mode, info.MTime); err != nil {
 		return err
 	}
 	return s.settle(local, data, data, info.Mode, info.MTime)

@@ -7,9 +7,10 @@ import (
 	"io"
 	"io/fs"
 	"os"
-	"path/filepath"
 	"sort"
 	"time"
+
+	"yurt/internal/fsx"
 )
 
 // The vault is one encrypted file holding many files: a tar archive,
@@ -104,23 +105,7 @@ func (s *Store) saveVault() error {
 	if err != nil {
 		return err
 	}
-	dir := filepath.Dir(s.VaultPath)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return err
-	}
-	tmp, err := os.CreateTemp(dir, ".vault-*")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(tmp.Name())
-	if _, err := tmp.Write(data); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	return os.Rename(tmp.Name(), s.VaultPath)
+	return fsx.WriteAtomic(s.VaultPath, data, fsx.AtomicWriteOptions{CreateParents: true})
 }
 
 // vaultEntries lists the vault's files for a scan. A locked vault shows
