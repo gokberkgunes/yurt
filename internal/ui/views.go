@@ -319,9 +319,12 @@ func (v *homeView) Key(a *App, k string) {
 
 // ---- list of files ----
 
+// listView is two screens: the files of one status (from the status page)
+// and, with encryption set, the encryption screen. Each method serves both,
+// so a change here shows on both screens unless it checks v.encryption.
 type listView struct {
 	status     state.Status
-	encryption bool
+	encryption bool // the encryption screen; its keys are in enc.go
 	c          cursor
 
 	prevKey string      // which file and scan the preview is of
