@@ -260,9 +260,10 @@ func sgr(st Style, bg int) string {
 	return "\x1b[" + strings.Join(p, ";") + "m"
 }
 
-// Clean makes text safe to print: tabs become spaces, control chars become '?'.
+// Clean makes text safe to print: tabs become spaces, control chars
+// (C0, DEL and C1, which some terminals run as escapes) become '?'.
 func Clean(s string) string {
-	if !strings.ContainsFunc(s, func(r rune) bool { return r < 32 || r == 127 || r == utf8.RuneError }) {
+	if !strings.ContainsFunc(s, unsafe) {
 		return s
 	}
 	var b strings.Builder
@@ -270,13 +271,17 @@ func Clean(s string) string {
 		switch {
 		case r == '\t':
 			b.WriteString("    ")
-		case r < 32 || r == 127 || r == utf8.RuneError:
+		case unsafe(r):
 			b.WriteByte('?')
 		default:
 			b.WriteRune(r)
 		}
 	}
 	return b.String()
+}
+
+func unsafe(r rune) bool {
+	return r < 32 || (r >= 127 && r < 160) || r == utf8.RuneError
 }
 
 // Draw paints the whole screen. bg is the screen background (-1 default).
