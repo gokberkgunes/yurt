@@ -38,6 +38,8 @@ func (l *Local) useSudo(err error) bool {
 func (l *Local) sudo(stdin []byte, args ...string) ([]byte, error) {
 	run := func() ([]byte, string, error) {
 		cmd := exec.Command("sudo", append([]string{"-n", "--"}, args...)...)
+		// The messages below are matched as text: keep them in English.
+		cmd.Env = append(os.Environ(), "LC_ALL=C")
 		if stdin != nil {
 			cmd.Stdin = bytes.NewReader(stdin)
 		}
