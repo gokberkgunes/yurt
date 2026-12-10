@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -430,24 +431,75 @@ func (s *Store) Remove(e Entry) error {
 
 // Add puts a local file, or every file under a folder, in the repo.
 func (s *Store) Add(local string, enc bool, managed map[string]Entry) (int, error) {
-	if enc && s.Key == nil {
-		return 0, errors.New("locked")
+	mode := AddPlain
+	if enc {
+		mode = AddEncrypted
 	}
-	if s.VaultLocked() { // its files are unknown: one could go in twice, in plain
+	return s.ApplyAdd(s.PlanAdd([]string{local}, managed), mode, managed)
+}
+
+// AddMode selects where and how the planned files are stored.
+type AddMode int
+
+const (
+	AddPlain AddMode = iota
+	AddEncrypted
+	AddToVault
+)
+
+// AddPlan holds the exact files found for a selection and its first lookup error.
+type AddPlan struct {
+	files []string
+	err   error
+}
+
+// PlanAdd expands a selection into a deduplicated list of files.
+func (s *Store) PlanAdd(targets []string, managed map[string]Entry) AddPlan {
+	var plan AddPlan
+	for _, target := range targets {
+		files, err := s.Files(target, managed)
+		if plan.err == nil {
+			plan.err = err
+		}
+		plan.files = append(plan.files, files...)
+	}
+	slices.Sort(plan.files)
+	plan.files = slices.Compact(plan.files)
+	return plan
+}
+
+// Secrets lists the planned files that look secret.
+func (p AddPlan) Secrets() []string {
+	var out []string
+	for _, file := range p.files {
+		if LooksSecret(file) {
+			out = append(out, file)
+		}
+	}
+	return out
+}
+
+// ApplyAdd adds the planned files and reports the first failure, if any.
+func (s *Store) ApplyAdd(plan AddPlan, mode AddMode, managed map[string]Entry) (int, error) {
+	if (mode == AddEncrypted && s.Key == nil) || (mode == AddToVault && s.vault == nil) {
+		return 0, errLocked
+	}
+	if mode != AddToVault && s.VaultLocked() {
 		return 0, errors.New("vault locked: unlock first")
 	}
-	files, err := s.Files(local, managed)
-	n := 0
-	for _, f := range files {
-		if e := s.addFile(f, enc); e != nil {
-			if err == nil {
-				err = e
-			}
-			continue
+	var added []string
+	err := plan.err
+	for _, file := range plan.files {
+		if e := s.addFile(file, mode, managed); e == nil {
+			added = append(added, file)
+		} else if err == nil {
+			err = e
 		}
-		n++
 	}
-	return n, err
+	if mode == AddToVault && len(added) > 0 {
+		return s.finishVaultAdd(added, err)
+	}
+	return len(added), err
 }
 
 // Files is what Add would add: the file, or every file under a folder
@@ -533,30 +585,49 @@ func LooksSecret(p string) bool {
 	return bytes.Contains(buf[:n], []byte("PRIVATE KEY"))
 }
 
-func (s *Store) addFile(local string, enc bool) error {
-	rel, err := s.M.ToRepo(local, enc)
+func (s *Store) addFile(local string, mode AddMode, managed map[string]Entry) error {
+	_, tracked := managed[local]
+	_, vaulted := s.vault[local]
+	if tracked || vaulted {
+		return fmt.Errorf("%s: already added", filepath.Base(local))
+	}
+	if mode == AddToVault {
+		f, err := s.readAddFile(local)
+		if err == nil {
+			s.vault[local] = f
+		}
+		return err
+	}
+	rel, err := s.M.ToRepo(local, false)
 	if err != nil {
 		return err
 	}
-	other, _ := s.M.ToRepo(local, !enc)
-	if _, err := os.Stat(s.repoPath(other)); err == nil {
-		return fmt.Errorf("%s: already added", filepath.Base(local))
+	for _, path := range []string{rel, rel + paths.Age} {
+		if _, err := os.Stat(s.repoPath(path)); err == nil {
+			return fmt.Errorf("%s: already added", filepath.Base(local))
+		}
 	}
-	if _, err := os.Stat(s.repoPath(rel)); err == nil {
-		return fmt.Errorf("%s: already added", filepath.Base(local))
+	enc := mode == AddEncrypted
+	if enc {
+		rel += paths.Age
 	}
+	f, err := s.readAddFile(local)
+	if err != nil {
+		return err
+	}
+	if err := s.writeRepo(rel, f.data, enc, f.mode, f.mtime); err != nil {
+		return err
+	}
+	return s.settle(local, f.data, f.data, f.mode, f.mtime)
+}
+
+func (s *Store) readAddFile(local string) (vfile, error) {
 	info, err := s.L.Stat(local)
 	if err != nil {
-		return err
+		return vfile{}, err
 	}
 	data, err := s.L.Read(local)
-	if err != nil {
-		return err
-	}
-	if err := s.writeRepo(rel, data, enc, info.Mode, info.MTime); err != nil {
-		return err
-	}
-	return s.settle(local, data, data, info.Mode, info.MTime)
+	return vfile{data, info.Mode, info.MTime}, err
 }
 
 // isFile reports whether a folder entry is a file, or a symlink to one.

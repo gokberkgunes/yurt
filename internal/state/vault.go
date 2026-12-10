@@ -131,27 +131,15 @@ func (s *Store) vaultEntries(full bool) []Entry {
 
 // AddVault puts a local file, or every file under a folder, in the vault.
 func (s *Store) AddVault(local string, managed map[string]Entry) (int, error) {
-	if s.vault == nil {
-		return 0, errLocked
-	}
-	files, err := s.Files(local, managed)
-	var added []string
-	for _, f := range files {
-		info, e := s.L.Stat(f)
-		data, e2 := s.L.Read(f)
-		if e = errors.Join(e, e2); e != nil {
-			if err == nil {
-				err = e
-			}
-			continue
+	return s.ApplyAdd(s.PlanAdd([]string{local}, managed), AddToVault, managed)
+}
+
+func (s *Store) finishVaultAdd(added []string, err error) (int, error) {
+	if e := s.saveVault(); e != nil {
+		for _, f := range added {
+			delete(s.vault, f)
 		}
-		s.vault[f] = vfile{data, info.Mode, info.MTime}
-		added = append(added, f)
-	}
-	if len(added) > 0 {
-		if e := s.saveVault(); e != nil {
-			return 0, e
-		}
+		return 0, e
 	}
 	for _, f := range added { // a file with #yurt lines keeps only this computer's
 		v := s.vault[f]

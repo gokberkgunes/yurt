@@ -288,20 +288,6 @@ func (a *App) trackedPaths() []string {
 	return out
 }
 
-// secrets is the short names of files under ts that look secret.
-func secrets(a *App, ts []string) []string {
-	var out []string
-	for _, t := range ts {
-		fs, _ := a.st.Files(t, a.managed())
-		for _, f := range fs {
-			if state.LooksSecret(f) {
-				out = append(out, a.st.M.Short(f))
-			}
-		}
-	}
-	return out
-}
-
 // candsUnder is the candidates that are one of ts or inside one.
 func candsUnder(cands, ts []string) []string {
 	var out []string
@@ -845,6 +831,56 @@ func (v *browserView) targets(cur string) []string {
 	return out
 }
 
+func (v *browserView) addSelection(a *App, targets []string, mode state.AddMode) {
+	if v.cands {
+		targets = candsUnder(a.cands, targets)
+	}
+	if len(targets) == 0 {
+		return
+	}
+	run := func() {
+		plan := a.st.PlanAdd(targets, a.managed())
+		add := func(mode state.AddMode) {
+			n, err := a.st.ApplyAdd(plan, mode, a.managed())
+			v.marks = nil
+			a.rescan()
+			switch {
+			case err != nil && n == 0:
+				a.fail(err)
+			case err != nil:
+				a.fail(fmt.Errorf("added %d, then: %v", n, err))
+			default:
+				a.say("added %d", n)
+			}
+		}
+		if mode == state.AddPlain {
+			if sensitive := plan.Secrets(); len(sensitive) > 0 {
+				for i, path := range sensitive {
+					sensitive[i] = a.st.M.Short(path)
+				}
+				look := "look"
+				if len(sensitive) == 1 {
+					look = "looks"
+				}
+				a.push(&confirmView{
+					lines: []string{fmt.Sprintf("%d %s secret: %s", len(sensitive), look, strings.Join(sensitive, ", ")), "Add without encryption? e encrypts instead. [y/e/n]"},
+					keys: map[string]func(){
+						"y": func() { a.pop(); add(state.AddPlain) },
+						"e": func() { a.pop(); a.unlock(func() { add(state.AddEncrypted) }) },
+					},
+				})
+				return
+			}
+		}
+		add(mode)
+	}
+	if mode != state.AddPlain || a.st.VaultLocked() {
+		a.unlock(run)
+		return
+	}
+	run()
+}
+
 func (v *browserView) Key(a *App, k string) {
 	if v.typing {
 		v.typeQuery(a, k)
@@ -924,73 +960,12 @@ func (v *browserView) Key(a *App, k string) {
 			v.marks = nil
 			a.toggleIgnore(ts)
 		}
-	case "a", "e", "E": // E: into the vault
-		ts := v.targets(p)
-		if v.cands {
-			ts = candsUnder(a.cands, ts) // only the files this view lists
-		}
-		if len(ts) == 0 {
-			return
-		}
-		add := func(how string) {
-			n := 0
-			var first error
-			for _, t := range ts {
-				var c int
-				var err error
-				if how == "E" {
-					c, err = a.st.AddVault(t, a.managed())
-				} else {
-					c, err = a.st.Add(t, how == "e", a.managed())
-				}
-				n += c
-				if err != nil && first == nil {
-					first = err
-				}
-			}
-			v.marks = nil
-			a.rescan()
-			if first != nil && n == 0 {
-				a.fail(first)
-				return
-			}
-			if first != nil {
-				a.fail(fmt.Errorf("added %d, then: %v", n, first))
-				return
-			}
-			a.say("added %d", n)
-		}
-		addEnc := func() { a.unlock(func() { add("e") }) }
-		switch k {
-		case "e":
-			addEnc()
-			return
-		case "E":
-			a.unlock(func() { add("E") })
-			return
-		}
-		plain := func() {
-			if s := secrets(a, ts); len(s) > 0 {
-				look := "look"
-				if len(s) == 1 {
-					look = "looks"
-				}
-				a.push(&confirmView{
-					lines: []string{fmt.Sprintf("%d %s secret: %s", len(s), look, strings.Join(s, ", ")), "Add without encryption? e encrypts instead. [y/e/n]"},
-					keys: map[string]func(){
-						"y": func() { a.pop(); add("a") },
-						"e": func() { a.pop(); addEnc() },
-					},
-				})
-				return
-			}
-			add("a")
-		}
-		if a.st.VaultLocked() { // know what's in the vault before adding
-			a.unlock(plain)
-			return
-		}
-		plain()
+	case "a":
+		v.addSelection(a, v.targets(p), state.AddPlain)
+	case "e":
+		v.addSelection(a, v.targets(p), state.AddEncrypted)
+	case "E":
+		v.addSelection(a, v.targets(p), state.AddToVault)
 	case "d":
 		ts := v.targets(p)
 		var es []state.Entry

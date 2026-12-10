@@ -274,7 +274,9 @@ func TestVault(t *testing.T) {
 	}
 	s.VaultPath = filepath.Join(home, ".config/yurt/vault.age")
 	ssh := filepath.Join(home, ".ssh", "id_ed25519")
+	other := filepath.Join(home, ".config", "app", "credentials")
 	write(t, ssh, "secret\n", time.Now().Add(-time.Hour))
+	write(t, other, "another secret\n", time.Now().Add(-time.Hour))
 
 	// Locked: nothing can be added.
 	s.Scan(true)
@@ -283,7 +285,14 @@ func TestVault(t *testing.T) {
 	}
 	s.Key = k
 	s.Scan(true)
-	if n, err := s.AddVault(filepath.Dir(ssh), nil); err != nil || n != 1 {
+	plan := s.PlanAdd([]string{filepath.Dir(ssh), other}, nil)
+	vaultPath := s.VaultPath
+	s.VaultPath = filepath.Join(ssh, "vault.age") // a file cannot be the parent directory
+	if n, err := s.ApplyAdd(plan, AddToVault, nil); err == nil || n != 0 || len(s.vault) != 0 {
+		t.Fatalf("failed save must leave the vault empty: added %d, error %v, vault has %d files", n, err, len(s.vault))
+	}
+	s.VaultPath = vaultPath
+	if n, err := s.ApplyAdd(plan, AddToVault, nil); err != nil || n != 2 {
 		t.Fatal(n, err)
 	}
 	// The repo holds nothing: no name leaks.
@@ -309,6 +318,9 @@ func TestVault(t *testing.T) {
 	if e := find(es, ssh); e.Status != Same {
 		t.Fatalf("after reopen: %+v", e)
 	}
+	if e := find(es, other); !e.Vault || e.Status != Same {
+		t.Fatalf("second target after reopen: %+v", e)
+	}
 
 	// Locked again: one locked entry, no names.
 	fresh.Key = nil
@@ -326,8 +338,10 @@ func TestVault(t *testing.T) {
 		t.Fatalf("restored %q", b)
 	}
 	es, _ = s.Scan(true)
-	if err := s.Remove(find(es, ssh)); err != nil {
-		t.Fatal(err)
+	for _, file := range []string{ssh, other} {
+		if err := s.Remove(find(es, file)); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if es, _ = s.Scan(true); len(es) != 0 {
 		t.Fatalf("after remove: %+v", es)
