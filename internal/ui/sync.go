@@ -289,11 +289,12 @@ func (v *diffView) Key(a *App, k string) {
 // ---- sync ----
 
 type syncRun struct {
-	queue []state.Entry
-	i     int
-	ok    int
-	fail  int
-	first error
+	queue   []state.Entry
+	i       int
+	ok      int
+	fail    int
+	first   error
+	skipped int // locked files left out
 }
 
 func (a *App) sync() {
@@ -313,24 +314,30 @@ func (a *App) sync() {
 func (a *App) reviewSync() {
 	a.scan(!a.conf().TrustMtime)
 	var queue []state.Entry
+	var locked []string
 	for _, e := range a.entries {
 		if !e.Vault && a.gitStatus.conflicts.blocks(e.Rel) {
 			continue
 		}
-		if e.Status == state.Locked && a.st.Key == nil {
-			a.unlock(a.sync)
-			return
-		}
 		switch e.Status {
+		case state.Locked:
+			locked = append(locked, a.st.M.Short(e.Local))
 		case state.LocalNewer, state.RepoNewer, state.Differ, state.Missing:
 			queue = append(queue, e)
 		}
 	}
-	if len(queue) == 0 {
-		a.reportSync("nothing to sync")
+	run := &syncRun{queue: queue, skipped: len(locked)}
+	if len(locked) == 0 {
+		run.show(a)
 		return
 	}
-	(&syncRun{queue: queue}).show(a)
+	// Ask once. Saying no syncs the plain files and leaves the locked ones.
+	unlock := func() { a.unlock(a.reviewSync) }
+	skip := func() { run.show(a) }
+	a.push(&confirmView{
+		lines: []string{"Locked: " + strings.Join(locked, ", "), "Unlock? [Y/n]"},
+		keys:  map[string]func(){"y": unlock, "enter": unlock, "n": skip, "esc": skip},
+	})
 }
 
 func (r *syncRun) do(err error) {
@@ -356,12 +363,19 @@ func (r *syncRun) show(a *App) {
 func (r *syncRun) finish(a *App) {
 	a.rescan()
 	a.refreshGit()
+	summary := fmt.Sprintf("synced %d", r.ok)
+	if len(r.queue) == 0 {
+		summary = "nothing to sync"
+	}
+	if r.skipped > 0 {
+		summary += fmt.Sprintf(", skipped %d locked", r.skipped)
+	}
 	if r.fail > 0 {
-		a.reportSync(fmt.Sprintf("synced %d, failed %d: %v", r.ok, r.fail, r.first))
+		a.reportSync(fmt.Sprintf("%s, failed %d: %v", summary, r.fail, r.first))
 		a.msgErr = true
 		return
 	}
-	a.reportSync(fmt.Sprintf("synced %d", r.ok))
+	a.reportSync(summary)
 }
 
 // reportSync tells how the sync went, with what Git needs next. That is
