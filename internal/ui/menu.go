@@ -30,10 +30,17 @@ func (a *App) syncItem() menuItem {
 	if a.gitStatus.needsUpdate() {
 		return menuItem{label: "Git & Sync", style: &sRed, do: (*App).sync, prev: syncPreview}
 	}
-	if a.gitStatus.needsPush() {
-		return menuItem{label: "Git Push", style: &sGreen, do: (*App).openGitPush, prev: syncPreview}
-	}
 	return menuItem{label: "Sync", do: (*App).sync, prev: syncPreview}
+}
+
+// pushItems is Git Push, below Sync, while there is something to push.
+func (a *App) pushItems() []menuItem {
+	if a.gitStatus.needsUpdate() || !a.gitStatus.needsPush() {
+		return nil
+	}
+	return []menuItem{{label: "Git Push", style: &sGreen, do: (*App).openGitPush, prev: func(a *App, rows int) []term.Line {
+		return append([]term.Line{term.Text(" "+a.gitStatus.pushNotice(), sGreen)}, textLines(a.gitStatus.changes)...)
+	}}}
 }
 
 func (v *menuView) items(a *App) []menuItem {
@@ -41,8 +48,7 @@ func (v *menuView) items(a *App) []menuItem {
 	if a.st.System {
 		mode, modeText = "User mode", []string{"Files in your home."}
 	}
-	return []menuItem{
-		a.syncItem(),
+	return append(append([]menuItem{a.syncItem()}, a.pushItems()...), []menuItem{
 		{label: "Status", do: func(a *App) { a.push(&homeView{}) }, prev: statusPreview},
 		{label: "Tracked", do: func(a *App) { a.push(newBrowser(a, browseTracked)) }, prev: func(a *App, rows int) []term.Line {
 			root := a.startDir()
@@ -63,7 +69,7 @@ func (v *menuView) items(a *App) []menuItem {
 		}},
 		{label: mode, do: (*App).enterSystem, prev: func(a *App, rows int) []term.Line { return textLines(modeText) }},
 		{label: "Quit", do: func(a *App) { a.quit = true }},
-	}
+	}...)
 }
 
 // textLines turns plain strings into dim lines.

@@ -126,10 +126,10 @@ func TestGitSyncSkipsOnlyPendingPaths(t *testing.T) {
 
 	git(repo, "merge", "--ff-only", "@{upstream}")
 	a.refreshGit()
-	if item := a.top().(*menuView).items(a)[0]; item.label != "Git Push" || item.style != &sGreen {
+	if item := a.top().(*menuView).items(a)[1]; item.label != "Git Push" || item.style != &sGreen {
 		t.Fatalf("dirty checkout menu item = %q, style = %v", item.label, item.style)
 	}
-	a.top().(*menuView).items(a)[0].do(a)
+	a.top().(*menuView).items(a)[1].do(a)
 	if view, ok := a.top().(*inputView); !ok || !slices.Equal(view.details, []string{" M " + independent}) {
 		t.Fatalf("want Git Push review containing %q, got %#v", independent, a.top())
 	}
@@ -140,18 +140,18 @@ func TestGitSyncSkipsOnlyPendingPaths(t *testing.T) {
 		t.Fatalf("want %q queued after checkout sync, got %#v", pending, a.top())
 	}
 	v.sync.key(a, v.e, "r")
-	if label := a.syncItem().label; label != "Git Push" || a.msgErr || a.msg != "synced 1, commit and push Git changes" {
+	if label := a.syncItem().label; label != "Sync" || len(a.pushItems()) != 1 || a.msgErr || a.msg != "synced 1, commit and push Git changes" {
 		t.Fatalf("want a push warning after review, got %q and %q", label, a.msg)
 	}
 
 	git(repo, "commit", "-am", "local changes")
 	a.refreshGit()
-	if label := a.syncItem().label; label != "Git Push" || a.gitStatus.pushNotice() != "push Git commits" {
+	if label := a.syncItem().label; label != "Sync" || len(a.pushItems()) != 1 || a.gitStatus.pushNotice() != "push Git commits" {
 		t.Fatalf("want a push reminder for committed changes, got %q and %q", label, a.gitStatus.pushNotice())
 	}
 	git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
 	a.refreshGit()
-	if item := a.top().(*menuView).items(a)[0]; item.label != "Sync" || item.style != nil {
+	if item := a.top().(*menuView).items(a)[0]; item.label != "Sync" || item.style != nil || len(a.pushItems()) != 0 {
 		t.Fatalf("up-to-date checkout menu item = %q, style = %v", item.label, item.style)
 	}
 
