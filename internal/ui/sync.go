@@ -300,10 +300,11 @@ type syncRun struct {
 func (a *App) sync() {
 	a.finishGitFetch()
 	if a.gitFetch != nil {
-		a.say(gitFetchingMessage)
-		return
+		// Offline the fetch can hang. Sync against the checkout as it is.
+		a.gitStatus, a.gitErr = gitCheckout(a.st.M.Repo).status()
+	} else {
+		a.refreshGit()
 	}
-	a.refreshGit()
 	if a.gitErr != nil {
 		a.fail(a.gitErr)
 		return
@@ -369,6 +370,9 @@ func (r *syncRun) finish(a *App) {
 	}
 	if r.skipped > 0 {
 		summary += fmt.Sprintf(", skipped %d locked", r.skipped)
+	}
+	if a.gitFetch != nil {
+		summary += ", Git upstream not fetched"
 	}
 	if r.fail > 0 {
 		a.reportSync(fmt.Sprintf("%s, failed %d: %v", summary, r.fail, r.first))
