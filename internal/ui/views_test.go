@@ -30,6 +30,22 @@ func TestCursorHighlightPreservesMark(t *testing.T) {
 	}
 }
 
+// The cursor is belgi's. Two changes from yurt's old one: a list that
+// shrinks scrolls back so no rows are left empty below it, and the page
+// keys move at least one row in a one-row pane.
+func TestCursorChangesFromBelgi(t *testing.T) {
+	items := make([]term.Line, 10)
+	var c cursor
+	c.move("G", len(items), 4)
+	if rows := c.rows(items[:6], 4); len(rows) != 4 || c.Offset != 2 {
+		t.Fatalf("after the list shrank: %d rows from %d", len(rows), c.Offset)
+	}
+	c = cursor{}
+	if c.move("ctrl-d", len(items), 1); c.Index != 1 {
+		t.Fatalf("ctrl-d in a one-row pane moved to %d", c.Index)
+	}
+}
+
 func TestBrowserRefreshesLinkedFolderListing(t *testing.T) {
 	home, target := t.TempDir(), t.TempDir()
 	link := filepath.Join(home, "linked")

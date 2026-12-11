@@ -63,7 +63,7 @@ func status(v View) term.Line {
 		}
 	}
 	if c, ok := v.(lister); ok && c.cur().n > 0 {
-		add(term.Seg{Text: fmt.Sprintf("%d/%d", c.cur().sel+1, c.cur().n), St: term.Plain})
+		add(term.Seg{Text: fmt.Sprintf("%d/%d", c.cur().Index+1, c.cur().n), St: term.Plain})
 	}
 	if l != nil {
 		l = append(l, term.Seg{Text: " ", St: term.Plain}) // keep off the last cell, like lf

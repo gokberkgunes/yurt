@@ -14,15 +14,19 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/gokberkgunes/belgi"
 	"github.com/gokberkgunes/belgi/term"
 
 	"yurt/internal/paths"
 	"yurt/internal/state"
 )
 
-// cursor is a selection inside a scrolling list. n is the list length
-// at the last draw, for the counter on the bottom line.
-type cursor struct{ sel, top, n int }
+// cursor is a selection inside a scrolling list: belgi's, plus n, the
+// list length at the last draw, for the counter on the bottom line.
+type cursor struct {
+	belgi.Cursor
+	n int
+}
 
 // unfocused is set while the terminal has lost focus: no selection bar,
 // like lf.
@@ -36,41 +40,17 @@ func (v *homeView) cur() *cursor    { return &v.c }
 func (v *listView) cur() *cursor    { return &v.c }
 func (v *browserView) cur() *cursor { return &v.c }
 
-func (c *cursor) move(k string, n, h int) bool {
-	switch k {
-	case "j", "down":
-		c.sel++
-	case "k", "up":
-		c.sel--
-	case "g", "home":
-		c.sel = 0
-	case "G", "end":
-		c.sel = n - 1
-	case "ctrl-d", "pgdn":
-		c.sel += h / 2
-	case "ctrl-u", "pgup":
-		c.sel -= h / 2
-	default:
-		return false
-	}
-	c.fix(n, h)
-	return true
-}
-
-func (c *cursor) fix(n, h int) {
-	c.sel = max(0, min(c.sel, n-1))
-	c.top = min(c.top, c.sel)
-	c.top = max(c.top, c.sel-max(1, h)+1)
-}
+// move handles j/k, g/G and the page keys for a list of n items in h rows.
+func (c *cursor) move(k string, n, h int) bool { return c.Move(k, n, h) }
 
 // rows highlights the cursor row, preserving the background of marked cells.
 func (c *cursor) rows(items []term.Line, h int) []term.Line {
 	c.n = len(items)
-	c.fix(len(items), h)
+	start, end := c.Visible(len(items), h)
 	var out []term.Line
-	for i := c.top; i < len(items) && i < c.top+h; i++ {
+	for i := start; i < end; i++ {
 		l := items[i]
-		if i == c.sel && !unfocused {
+		if i == c.Index && !unfocused {
 			l = append(term.Line(nil), l...)
 			for j := range l {
 				if l[j].St.BG == 0 {
@@ -250,7 +230,7 @@ func (v *homeView) Draw(a *App, w, h int) []term.Line {
 		items = append(items, term.Text(fmt.Sprintf(" %5d  %s", r.n, r.label), r.st))
 	}
 	left := v.c.rows(fitAll(items, leftWidth(w)), paneRows(h))
-	r := rows[v.c.sel]
+	r := rows[v.c.Index]
 	if !r.cands && r.status == state.Missing { // no folders left to show
 		right := fileRows(a, (&listView{status: r.status}).files(a), true)
 		return frame(a, w, h, "status", left, right)
@@ -298,10 +278,10 @@ func (v *homeView) Key(a *App, k string) {
 	case "h", "esc", "left":
 		a.pop()
 	case "l", "enter", "right":
-		if v.c.sel >= len(rows) {
+		if v.c.Index >= len(rows) {
 			return
 		}
-		r := rows[v.c.sel]
+		r := rows[v.c.Index]
 		switch {
 		case r.cands:
 			a.push(newBrowser(a, browseCandidates))
@@ -368,11 +348,11 @@ func (v *listView) Draw(a *App, w, h int) []term.Line {
 	right := []term.Line{}
 	if v.encryption {
 		title, empty = "encryption", " no encrypted files"
-		right = encPreview(a, files, v.c.sel)
+		right = encPreview(a, files, v.c.Index)
 	} else if len(files) > 0 {
-		if key := fmt.Sprint(v.c.sel, a.gen, w, h); key != v.prevKey {
+		if key := fmt.Sprint(v.c.Index, a.gen, w, h); key != v.prevKey {
 			v.prevKey = key
-			v.prev = entryPreview(a, files[v.c.sel], w-3-leftWidth(w), rows)
+			v.prev = entryPreview(a, files[v.c.Index], w-3-leftWidth(w), rows)
 		}
 		right = v.prev
 	}
@@ -410,12 +390,12 @@ func (v *listView) Key(a *App, k string) {
 	case "h", "esc", "left":
 		a.pop()
 	case "l", "enter", "right":
-		if v.c.sel < len(files) {
-			a.openDiff(files[v.c.sel])
+		if v.c.Index < len(files) {
+			a.openDiff(files[v.c.Index])
 		}
 	case "d":
-		if !v.encryption && v.c.sel < len(files) {
-			confirmRemove(a, files[v.c.sel:v.c.sel+1])
+		if !v.encryption && v.c.Index < len(files) {
+			confirmRemove(a, files[v.c.Index:v.c.Index+1])
 		}
 	default:
 		if v.encryption {
@@ -508,14 +488,14 @@ func (v *browserView) matches(name string) bool {
 // starting at the cursor itself when from0 is true.
 func (v *browserView) find(d int, from0 bool) {
 	n := len(v.items)
-	start := v.c.sel + n
+	start := v.c.Index + n
 	if !from0 {
 		start += d
 	}
 	for i := range n {
 		j := (start + i*d) % n
 		if v.matches(v.items[j].Name()) {
-			v.c.sel = j
+			v.c.Index = j
 			return
 		}
 	}
@@ -637,7 +617,7 @@ func (v *browserView) open(a *App, dir, sel string) {
 	v.info = make([]string, len(ents))
 	for i, e := range ents {
 		if e.Name() == sel {
-			v.c.sel = i
+			v.c.Index = i
 		}
 		if e.IsDir() {
 			if sub := v.list(a, filepath.Join(dir, e.Name())); sub.err == nil {
@@ -701,8 +681,8 @@ func dirStyle(m map[string]state.Entry, dir string) (st term.Style, holds bool) 
 }
 
 func (v *browserView) selected() (os.DirEntry, string) {
-	if v.c.sel < len(v.items) {
-		e := v.items[v.c.sel]
+	if v.c.Index < len(v.items) {
+		e := v.items[v.c.Index]
 		return e, filepath.Join(v.dir, e.Name())
 	}
 	return nil, ""

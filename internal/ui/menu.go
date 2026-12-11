@@ -142,7 +142,7 @@ func (v *menuView) Draw(a *App, w, h int) []term.Line {
 	}
 	left := v.c.rows(fitAll(lines, leftWidth(w)), rows)
 	right := []term.Line{}
-	if it := items[v.c.sel]; it.prev != nil {
+	if it := items[v.c.Index]; it.prev != nil {
 		right = it.prev(a, rows)
 	}
 	return frame(a, w, h, "yurt", left, right)
@@ -161,8 +161,8 @@ func (v *menuView) Key(a *App, k string) {
 	case "s":
 		a.sync()
 	case "enter", "l", "right":
-		if v.c.sel < len(items) {
-			items[v.c.sel].do(a)
+		if v.c.Index < len(items) {
+			items[v.c.Index].do(a)
 		}
 	}
 }
