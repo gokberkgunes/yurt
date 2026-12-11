@@ -5,9 +5,10 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/gokberkgunes/belgi/term"
+
 	"yurt/internal/crypt"
 	"yurt/internal/state"
-	"yurt/internal/term"
 )
 
 // encPreview shows the key setup and, when selected, the file's storage path.

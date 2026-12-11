@@ -6,7 +6,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"yurt/internal/term"
+	"github.com/gokberkgunes/belgi/term"
 )
 
 // keyMenu is a view waiting for the second key of a pair, like z.
@@ -36,9 +36,9 @@ type hinter interface {
 }
 
 var (
-	sBorder = term.Style{FG: -1, BG: -1}
-	cSel    = 238 // selection bar background
-	cMark   = 97  // marked (space) item
+	sBorder = term.Style{}
+	cSel    = term.Idx(238) // selection bar background
+	cMark   = term.Idx(97)  // marked (space) item
 )
 
 // status is the right side of the bottom line, like lf: how many are
@@ -52,7 +52,7 @@ func status(v View) term.Line {
 		l = append(l, s)
 	}
 	if b, ok := v.(*browserView); ok && len(b.marks) > 0 {
-		add(term.Seg{Text: fmt.Sprintf(" %d ", len(b.marks)), St: term.Style{FG: -1, BG: cMark}})
+		add(term.Seg{Text: fmt.Sprintf(" %d ", len(b.marks)), St: term.Style{BG: cMark}})
 	}
 	if b, ok := v.(*browserView); ok && b.query != "" && !b.typing {
 		add(term.Seg{Text: "/" + b.query, St: sYellow})

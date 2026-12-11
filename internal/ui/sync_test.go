@@ -6,11 +6,12 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/gokberkgunes/belgi/term"
+
 	"yurt/internal/diff"
 	"yurt/internal/fsx"
 	"yurt/internal/paths"
 	"yurt/internal/state"
-	"yurt/internal/term"
 )
 
 // show writes lines as text: a colored background is [..], plain red or
@@ -19,7 +20,7 @@ func show(lines []term.Line) string {
 	var b strings.Builder
 	for _, l := range lines {
 		for _, s := range l {
-			if s.St.BG >= 0 {
+			if s.St.BG != 0 {
 				b.WriteString("[" + s.Text + "]")
 			} else {
 				b.WriteString(s.Text)

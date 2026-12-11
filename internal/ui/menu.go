@@ -9,10 +9,11 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/gokberkgunes/belgi/term"
+
 	"yurt/internal/config"
 	"yurt/internal/paths"
 	"yurt/internal/state"
-	"yurt/internal/term"
 )
 
 // menuView is the main page: the menu on the left, a preview of the

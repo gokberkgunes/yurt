@@ -7,15 +7,16 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/gokberkgunes/belgi/term"
+
 	"yurt/internal/crypt"
 	"yurt/internal/fsx"
 	"yurt/internal/paths"
 	"yurt/internal/state"
-	"yurt/internal/term"
 )
 
 func TestCursorHighlightPreservesMark(t *testing.T) {
-	marked := term.Line{{Text: " ", St: term.Style{FG: -1, BG: cMark}}, {Text: "file", St: term.Plain}}
+	marked := term.Line{{Text: " ", St: term.Style{BG: cMark}}, {Text: "file", St: term.Plain}}
 	items := []term.Line{marked, term.Text("other", term.Plain)}
 	var c cursor
 	rows := c.rows(items, 2)

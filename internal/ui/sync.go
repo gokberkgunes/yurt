@@ -11,9 +11,10 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/gokberkgunes/belgi/term"
+
 	"yurt/internal/diff"
 	"yurt/internal/state"
-	"yurt/internal/term"
 )
 
 // ---- diff view ----
@@ -64,12 +65,12 @@ func pieceStyle(k diff.Kind, text string) term.Style {
 	switch k {
 	case diff.Local:
 		if strings.TrimFunc(text, unicode.IsSpace) == "" {
-			return term.Style{FG: -1, BG: cGreen}
+			return term.Style{BG: cGreen}
 		}
 		return sAdd
 	case diff.Repo:
 		if strings.TrimFunc(text, unicode.IsSpace) == "" {
-			return term.Style{FG: -1, BG: cRed}
+			return term.Style{BG: cRed}
 		}
 		return sDel
 	case diff.Gap:
@@ -164,7 +165,7 @@ func lineLines(lines []diff.Line) []term.Line {
 
 // side is one version of a changed line. Its changed words get a colored
 // background, unless the whole line is new or gone.
-func side(r diff.Row, m term.Seg, st term.Style, bg int) term.Line {
+func side(r diff.Row, m term.Seg, st term.Style, bg term.Color) term.Line {
 	whole := true
 	for _, p := range r {
 		if p.Kind == diff.Eq && strings.TrimSpace(p.Text) != "" {
@@ -175,7 +176,7 @@ func side(r diff.Row, m term.Seg, st term.Style, bg int) term.Line {
 	for _, p := range r {
 		s := st
 		if p.Kind != diff.Eq && (!whole || strings.TrimSpace(p.Text) == "") {
-			s = term.Style{FG: -1, BG: bg}
+			s = term.Style{BG: bg}
 		}
 		l = append(l, term.Seg{Text: p.Text, St: s})
 	}
@@ -256,7 +257,8 @@ func (v *diffView) Hints(a *App) []string {
 }
 
 func (v *diffView) Key(a *App, k string) {
-	page := (a.t.H - 5) / 2
+	_, h := a.t.Size()
+	page := (h - 5) / 2
 	switch k {
 	case "j", "down":
 		v.scroll++

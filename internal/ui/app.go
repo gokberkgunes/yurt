@@ -5,42 +5,44 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+
+	"github.com/gokberkgunes/belgi/term"
 
 	"yurt/internal/config"
 	"yurt/internal/crypt"
 	"yurt/internal/fsx"
 	"yurt/internal/paths"
 	"yurt/internal/state"
-	"yurt/internal/term"
 )
 
 // Colors. 0-15 are the terminal theme's own colors, so yurt matches
 // git, lf and the rest of the terminal.
-const (
-	cGreen   = 2
-	cRed     = 1
-	cYellow  = 3
-	cBlue    = 4
-	cMagenta = 5
-	cScary   = 52 // system mode background (256-color dark red)
+var (
+	cGreen   = term.Idx(2)
+	cRed     = term.Idx(1)
+	cYellow  = term.Idx(3)
+	cBlue    = term.Idx(4)
+	cMagenta = term.Idx(5)
+	cScary   = term.Idx(52) // system mode background (256-color dark red)
 )
 
 var (
-	sBold    = term.Style{FG: -1, BG: -1, Bold: true}
-	sDim     = term.Style{FG: -1, BG: -1, Dim: true}
-	sGreen   = term.Style{FG: cGreen, BG: -1, Bold: true}
-	sRed     = term.Style{FG: cRed, BG: -1, Bold: true}
-	sYellow  = term.Style{FG: cYellow, BG: -1}
-	sBlue    = term.Style{FG: cBlue, BG: -1, Bold: true}
-	sMagenta = term.Style{FG: cMagenta, BG: -1}
-	sAdd     = term.Style{FG: cGreen, BG: -1}               // diff: local
-	sDel     = term.Style{FG: cRed, BG: -1}                 // diff: repo
-	sEnc     = term.Style{FG: cMagenta, BG: -1, Bold: true} // tracked, encrypted
-	sChanged = term.Style{FG: cYellow, BG: -1, Bold: true}  // tracked, changed
+	sBold    = term.Style{Bold: true}
+	sDim     = term.Style{Dim: true}
+	sGreen   = term.Style{FG: cGreen, Bold: true}
+	sRed     = term.Style{FG: cRed, Bold: true}
+	sYellow  = term.Style{FG: cYellow}
+	sBlue    = term.Style{FG: cBlue, Bold: true}
+	sMagenta = term.Style{FG: cMagenta}
+	sAdd     = term.Style{FG: cGreen}               // diff: local
+	sDel     = term.Style{FG: cRed}                 // diff: repo
+	sEnc     = term.Style{FG: cMagenta, Bold: true} // tracked, encrypted
+	sChanged = term.Style{FG: cYellow, Bold: true}  // tracked, changed
 )
 
 // View is one screen.
@@ -63,8 +65,8 @@ type App struct {
 	msg         string
 	msgErr      bool
 	quit        bool
-	bg          int
-	gen         int // bumped on every rescan, so views know to refresh
+	bg          term.Color // screen background, 0 for the terminal's
+	gen         int        // bumped on every rescan, so views know to refresh
 	byPath      map[string]state.Entry
 	gitStatus   gitStatus
 	gitFetch    <-chan error
@@ -89,7 +91,7 @@ func Run() error {
 		return err // before the TUI starts, so it prints plainly
 	}
 
-	a := &App{cfg: cfg, cfgPath: cfgPath, keyPath: filepath.Join(cfgDir, "key.age"), bg: -1}
+	a := &App{cfg: cfg, cfgPath: cfgPath, keyPath: filepath.Join(cfgDir, "key.age")}
 	a.st = &state.Store{
 		M:         paths.Mapper{Home: home, Repo: filepath.Join(home, ".local", "share", "yurt")},
 		L:         &fsx.Local{Auth: a.sudoAuth},
@@ -112,11 +114,12 @@ func Run() error {
 	for !a.quit && len(a.views) > 0 {
 		a.finishGitFetch()
 		hints := a.conf().Hints // before the bottom line, so a bad file shows
-		h := a.t.H - 1
+		w, h := a.t.Size()
+		h-- // the bottom line
 		if l, ok := a.top().(lister); ok {
 			l.cur().n = 0 // set again by the draw, if it shows a list
 		}
-		lines := a.top().Draw(a, a.t.W, h)
+		lines := a.top().Draw(a, w, h)
 		if len(lines) > h {
 			lines = lines[:h]
 		}
@@ -125,7 +128,7 @@ func Run() error {
 		}
 		if km, ok := a.top().(keyMenu); ok {
 			if p, pairs := km.KeyMenu(); p != "" {
-				overlayKeys(lines, pairs, a.t.W)
+				overlayKeys(lines, pairs, w)
 			}
 		}
 		st := sDim
@@ -136,25 +139,38 @@ func Run() error {
 		if hv, ok := a.top().(hinter); ok && a.msg == "" && hints {
 			bottom = hintLine(hv.Hints(a))
 		}
-		lines = append(lines, spread(bottom, status(a.top()), a.t.W))
-		a.t.Draw(lines, a.bg)
-
-		k := a.t.Next()
-		if k == "" {
-			continue
+		lines = append(lines, spread(bottom, status(a.top()), w))
+		if _, err := a.t.Draw(lines, a.bg); err != nil {
+			return err
 		}
-		if k == "focus-in" || k == "focus-out" {
-			unfocused = k == "focus-out"
+
+		ev, err := a.t.Next(0)
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		switch ev.Kind {
+		case term.EventKey:
+		case term.EventQuit:
+			// SIGTERM, SIGHUP and the like: close the terminal and go.
+			return nil
+		case term.EventFocusIn, term.EventFocusOut:
+			unfocused = ev.Kind == term.EventFocusOut
 			// Back in the window: pick up changes made elsewhere. Not in
 			// system mode, where it could ask for a password.
-			if k == "focus-in" {
+			if !unfocused {
 				a.refreshGit()
 				if !a.st.System {
 					a.rescan()
 				}
 			}
 			continue
+		default: // a resize or a wake: draw again
+			continue
 		}
+		k := ev.Text
 		a.msg, a.msgErr = "", false
 		if k == "ctrl-c" {
 			break
@@ -266,7 +282,7 @@ func (a *App) sudoAuth() error {
 // enterSystem switches to system mode. Only called on a key press.
 func (a *App) enterSystem() {
 	if a.st.System {
-		a.st.System, a.st.L.System, a.bg = false, false, -1
+		a.st.System, a.st.L.System, a.bg = false, false, 0
 		a.rescan()
 		a.say("user mode")
 		return

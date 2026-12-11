@@ -14,9 +14,10 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/gokberkgunes/belgi/term"
+
 	"yurt/internal/paths"
 	"yurt/internal/state"
-	"yurt/internal/term"
 )
 
 // cursor is a selection inside a scrolling list. n is the list length
@@ -72,7 +73,7 @@ func (c *cursor) rows(items []term.Line, h int) []term.Line {
 		if i == c.sel && !unfocused {
 			l = append(term.Line(nil), l...)
 			for j := range l {
-				if l[j].St.BG < 0 {
+				if l[j].St.BG == 0 {
 					l[j].St.BG = cSel
 				}
 			}
@@ -137,7 +138,10 @@ func (v *homeView) rowsFor(a *App) []homeRow {
 }
 
 // page is the number of list rows on screen.
-func page(a *App) int { return paneRows(a.t.H - 1) }
+func page(a *App) int {
+	_, h := a.t.Size()
+	return paneRows(h - 1)
+}
 
 // modeHint is the R key hint: where R takes you.
 func modeHint(a *App) string {
@@ -720,7 +724,7 @@ func (v *browserView) Draw(a *App, w, h int) []term.Line {
 		st := entryStyle(a, p, e)
 		mark := term.Seg{Text: " ", St: term.Plain}
 		if v.marks[p] {
-			mark.St = term.Style{FG: -1, BG: cMark}
+			mark.St = term.Style{BG: cMark}
 		}
 		lines[i] = spread(term.Line{mark, {Text: e.Name(), St: st}}, term.Text(v.info[i]+" ", st), lw)
 	}
