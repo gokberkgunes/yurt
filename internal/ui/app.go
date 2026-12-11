@@ -196,6 +196,8 @@ func (a *App) conf() config.Config {
 	a.st.MtimeFrom = c.MtimeFrom
 	a.st.Template = c.TemplateMode
 	a.st.CopyDir = copyDir(c.TemplateCopies)
+	a.st.TrustOver = int64(c.TrustMtimeOverMB) << 20
+	a.st.TrustExt = c.TrustMtimeFor
 	a.st.Computer = c.Computer
 	if c.Computer == "" {
 		a.st.Computer = config.HostName(a.host)

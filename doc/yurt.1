@@ -388,6 +388,19 @@ Sync reads every file first.
 trusts the quick check: a file with the same time on both sides
 (and the same size, if not encrypted) counts as same.
 .TP
+.BI trust_mtime_over_mb " = 0"
+Trust the quick check, as
+.B trust_mtime
+does, for files bigger than this many MB.
+.B 0
+means none.
+.TP
+.BI trust_mtime_for " ="
+Trust the quick check for files with these extensions, separated by
+spaces, such as
+.BR "pdf exe appimage" .
+Case and a leading dot do not matter.
+.TP
 .BI mtime_from " = repo"
 When both sides match but their times differ, copy the time from
 .B repo

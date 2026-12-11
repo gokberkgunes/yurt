@@ -63,7 +63,11 @@ type Store struct {
 	Template string
 	// CopyDir keeps this computer's version of each template, so the
 	// quick check needn't read it. "": none kept.
-	CopyDir   string
+	CopyDir string
+	// TrustOver and TrustExt: files bigger than TrustOver bytes (0: none)
+	// or with one of the extensions get only the quick check.
+	TrustOver int64
+	TrustExt  []string
 	VaultPath string           // the vault file, next to the key
 	vault     map[string]vfile // nil while locked
 }
@@ -174,7 +178,7 @@ func (s *Store) check(e *Entry, full bool) {
 		return
 	}
 	e.LocalMod = info.MTime
-	if !full && info.MTime.Equal(e.RepoMod) && (e.Enc || info.Size == rsize || info.Size == s.copySize(*e)) {
+	if (!full || s.trusted(e.Local, info.Size)) && info.MTime.Equal(e.RepoMod) && (e.Enc || info.Size == rsize || info.Size == s.copySize(*e)) {
 		e.Status = Same
 		return
 	}
@@ -201,6 +205,16 @@ func (s *Store) check(e *Entry, full bool) {
 	default:
 		e.Status = Differ
 	}
+}
+
+// trusted reports whether a file gets only the quick check, even in a
+// full scan.
+func (s *Store) trusted(local string, size int64) bool {
+	if s.TrustOver > 0 && size > s.TrustOver {
+		return true
+	}
+	ext := strings.ToLower(strings.TrimPrefix(filepath.Ext(local), "."))
+	return ext != "" && slices.Contains(s.TrustExt, ext)
 }
 
 // matchTimes gives both sides of a same file the same time, taken from

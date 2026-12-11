@@ -468,3 +468,26 @@ func TestTemplate(t *testing.T) {
 		t.Fatalf("repo changed: %q", got)
 	}
 }
+
+// A full scan reads files with the same time and size, unless they are
+// big or have a trusted extension.
+func TestTrusted(t *testing.T) {
+	s, home := setup(t)
+	old := time.Now().Add(-time.Hour)
+	for _, f := range []string{"a.txt", "b.PDF", "big.txt"} {
+		body := map[bool]string{true: "12345678", false: "1234"}[f == "big.txt"]
+		write(t, filepath.Join(home, f), body, old)
+		if _, err := s.Add(filepath.Join(home, f), false, nil); err != nil {
+			t.Fatal(err)
+		}
+		// Same time and size, different bytes: only a full read sees it.
+		write(t, filepath.Join(home, f), strings.Repeat("x", len(body)), old)
+	}
+	s.TrustExt, s.TrustOver = []string{"pdf"}, 5
+	es, _ := s.Scan(true)
+	for f, want := range map[string]Status{"a.txt": Differ, "b.PDF": Same, "big.txt": Same} {
+		if got := find(es, filepath.Join(home, f)).Status; got != want {
+			t.Errorf("%s: %v, want %v", f, got, want)
+		}
+	}
+}

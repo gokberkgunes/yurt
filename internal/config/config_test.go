@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -50,6 +51,16 @@ func TestLoad(t *testing.T) {
 	os.WriteFile(p, []byte("[ignore]\n[Dd]ownloads/\n[sync]\ntrust_mtime = true\n"), 0o600)
 	if c, err := Load(p); err != nil || !c.TrustMtime || len(c.Ignore) != 1 || c.Ignore[0] != "[Dd]ownloads/" {
 		t.Fatal(c, err)
+	}
+	os.WriteFile(p, []byte("[sync]\ntrust_mtime_over_mb = 20\ntrust_mtime_for = PDF .exe appimage\n"), 0o600)
+	if c, err := Load(p); err != nil || c.TrustMtimeOverMB != 20 || strings.Join(c.TrustMtimeFor, " ") != "pdf exe appimage" {
+		t.Fatal(c, err)
+	}
+	for _, bad := range []string{"trust_mtime_over_mb = -1\n", "trust_mtime_over_mb = big\n"} {
+		os.WriteFile(p, []byte(bad), 0o600)
+		if _, err := Load(p); err == nil {
+			t.Fatalf("%q accepted", bad)
+		}
 	}
 	os.WriteFile(p, []byte("diff_mode = word\n"), 0o600)
 	if c, err := Load(p); err != nil || c.DiffMode != "word" {

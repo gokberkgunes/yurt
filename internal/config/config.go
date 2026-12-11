@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 )
 
@@ -23,6 +24,10 @@ type Config struct {
 	MtimeFrom  string   // same content, different times: copy from repo, local or none
 	SearchMode string   // what / does in the browser: filter or search
 	DiffMode   string   // changed lines: line (- and + lines) or word (one line)
+	// TrustMtimeOverMB and TrustMtimeFor do the same for files over this
+	// many MB (0: none) and with these extensions, lower case, no dot.
+	TrustMtimeOverMB int
+	TrustMtimeFor    []string
 	// TemplateMode is how repo files hold one computer's lines: block,
 	// line or both.
 	TemplateMode string
@@ -99,6 +104,17 @@ func Load(path string) (Config, error) {
 				"trust_mtime": &c.TrustMtime, "hints": &c.Hints, "show_added": &c.ShowAdded,
 				"show_ignored": &c.ShowIgnored, "show_dotfiles": &c.ShowDotfiles,
 			}[k] = v == "true"
+		case "trust_mtime_over_mb":
+			mb, err := strconv.Atoi(v)
+			if err != nil || mb < 0 {
+				return c, bad(k)
+			}
+			c.TrustMtimeOverMB = mb
+		case "trust_mtime_for":
+			c.TrustMtimeFor = nil
+			for _, x := range strings.Fields(strings.ToLower(v)) {
+				c.TrustMtimeFor = append(c.TrustMtimeFor, strings.TrimPrefix(x, "."))
+			}
 		case "computer":
 			c.Computer = strings.ToLower(v)
 			if c.Computer != "" && !ValidName(c.Computer) {
