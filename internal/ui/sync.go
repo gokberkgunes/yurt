@@ -198,18 +198,20 @@ func wrap(lines []term.Line, w int) []term.Line {
 			txt := term.Clean(p.Text)
 			st := p.St
 			for txt != "" {
-				room := w - n
-				if room == 0 {
+				part := term.Cut(txt, w-n)
+				// The row is full, or its next character is too wide
+				// for what is left: go on under the mark.
+				if part == "" && n > 2 {
 					out = append(out, cur)
 					cur, n = term.Line{{Text: "  ", St: term.Plain}}, 2
-					room = w - 2
+					continue
 				}
-				part := txt
-				if utf8.RuneCountInString(part) > room {
-					part = string([]rune(txt)[:room])
+				if part == "" { // a wide character wider than a whole row
+					_, size := utf8.DecodeRuneInString(txt)
+					part = txt[:size]
 				}
 				cur = append(cur, term.Seg{Text: part, St: st})
-				n += utf8.RuneCountInString(part)
+				n += term.Width(part)
 				txt = txt[len(part):]
 			}
 		}

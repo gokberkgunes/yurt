@@ -4,8 +4,8 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
-	"unicode/utf8"
 
+	"github.com/gokberkgunes/belgi"
 	"github.com/gokberkgunes/belgi/term"
 )
 
@@ -85,38 +85,13 @@ func hintLine(hs []string) term.Line {
 }
 
 // width of a line in cells.
-func width(l term.Line) int {
-	n := 0
-	for _, s := range l {
-		n += utf8.RuneCountInString(term.Clean(s.Text))
-	}
-	return n
-}
+func width(l term.Line) int { return belgi.Width(l) }
 
 // fit cuts or pads a line to exactly w cells.
-func fit(l term.Line, w int) term.Line {
-	var out term.Line
-	n := 0
-	for _, s := range l {
-		txt := term.Clean(s.Text)
-		if c := utf8.RuneCountInString(txt); n+c > w {
-			txt = string([]rune(txt)[:w-n])
-		}
-		if txt != "" {
-			out = append(out, term.Seg{Text: txt, St: s.St})
-			n += utf8.RuneCountInString(txt)
-		}
-		if n >= w {
-			return out
-		}
-	}
-	if n < w {
-		out = append(out, term.Seg{Text: strings.Repeat(" ", w-n), St: term.Plain})
-	}
-	return out
-}
+func fit(l term.Line, w int) term.Line { return belgi.Fit(l, w) }
 
-// spread puts left and right on one line of w cells.
+// spread puts left and right on one line of w cells. If both don't fit,
+// left wins: it is the file name or the key hints.
 func spread(left, right term.Line, w int) term.Line {
 	gap := w - width(left) - width(right)
 	if gap < 1 {
@@ -138,54 +113,13 @@ func fitAll(ls []term.Line, w int) []term.Line {
 // frame draws a box with one or two panes and the title in the top
 // border. right == nil means one pane. It returns exactly h lines.
 func frame(a *App, w, h int, title string, left, right []term.Line) []term.Line {
-	inner := h - 2
-	if inner < 1 || w < 6 {
+	if h < 3 || w < 6 {
 		return nil
 	}
 	if a.st.System {
 		title += " [system]"
 	}
-	bar := func(n int) string { return strings.Repeat("─", max(n, 0)) }
-	top := func(n int) term.Line {
-		t := []rune(" " + title + " ")
-		if len(t) > n-1 {
-			t = t[:max(n-1, 0)]
-		}
-		return term.Line{{Text: "─", St: sBorder}, {Text: string(t), St: sBold}, {Text: bar(n - 1 - len(t)), St: sBorder}}
-	}
-	row := func(parts ...term.Line) term.Line {
-		l := term.Line{{Text: "│", St: sBorder}}
-		for _, p := range parts {
-			l = append(l, p...)
-			l = append(l, term.Seg{Text: "│", St: sBorder})
-		}
-		return l
-	}
-	get := func(ls []term.Line, i int) term.Line {
-		if i < len(ls) {
-			return ls[i]
-		}
-		return nil
-	}
-	var out []term.Line
-	if right == nil {
-		lw := w - 2
-		t := append(term.Line{{Text: "┌", St: sBorder}}, top(lw)...)
-		out = append(out, append(t, term.Seg{Text: "┐", St: sBorder}))
-		for i := 0; i < inner; i++ {
-			out = append(out, row(fit(get(left, i), lw)))
-		}
-		return append(out, term.Text("└"+bar(lw)+"┘", sBorder))
-	}
-	lw := leftWidth(w)
-	rw := w - 3 - lw
-	t := append(term.Line{{Text: "┌", St: sBorder}}, top(lw)...)
-	t = append(t, term.Seg{Text: "┬" + bar(rw) + "┐", St: sBorder})
-	out = append(out, t)
-	for i := 0; i < inner; i++ {
-		out = append(out, row(fit(get(left, i), lw), fit(get(right, i), rw)))
-	}
-	return append(out, term.Text("└"+bar(lw)+"┴"+bar(rw)+"┘", sBorder))
+	return belgi.Frame(w, h, leftWidth(w), term.Text(title, sBold), left, right, sBorder)
 }
 
 // paneRows is how many content rows a frame of height h has.
