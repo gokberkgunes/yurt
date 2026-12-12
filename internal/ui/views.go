@@ -998,9 +998,10 @@ type inputView struct {
 func (v *inputView) Draw(a *App, w, h int) []term.Line {
 	label := term.Line{{Text: " " + v.label + ": ", St: sBold}}
 	room := w - 2 - width(label) // inside the frame's borders
-	field, col := v.ed.Line(room)
-	if v.hidden { // show nothing, not even the length
-		field, col = nil, 0
+	var field term.Line
+	col := 0
+	if !v.hidden { // a hidden prompt never lays out its text, not even its length
+		field, col = v.ed.Line(room)
 	}
 	v.cursorCol = -1
 	if room > 0 && h >= 3 && w >= 6 { // frame draws nothing smaller

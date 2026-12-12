@@ -317,3 +317,32 @@ func TestPromptPassphraseUnlocksKey(t *testing.T) {
 		t.Fatalf("the typed passphrase did not unlock the key: %v", err)
 	}
 }
+
+// M6: a hidden prompt's whole frame and cursor are the same whatever the
+// secret, at every size: nothing about it reaches the screen. The secrets
+// include the H3 case, a mark before a base, which used to panic.
+func TestHiddenFramesIgnoreTheSecret(t *testing.T) {
+	secrets := []string{"", "a", "short", "日本語のパス", strings.Repeat("long", 200), "́"}
+	for _, size := range [][2]int{{20, 6}, {40, 10}, {8, 3}, {6, 3}, {100, 30}} {
+		var want []term.Line
+		var wantRow, wantCol int
+		var wantOK bool
+		for i, secret := range secrets {
+			a := &App{st: &state.Store{}}
+			v := &inputView{label: "New passphrase", hidden: true, done: func(string) {}}
+			a.push(&menuView{})
+			a.push(v)
+			v.Paste(a, secret, false)
+			typeKeys(a, "ctrl-a", "a") // the H3 sequence
+			lines := v.Draw(a, size[0], size[1])
+			row, col, ok := v.TextCursor()
+			if i == 0 {
+				want, wantRow, wantCol, wantOK = lines, row, col, ok
+				continue
+			}
+			if !slices.EqualFunc(lines, want, slices.Equal) || row != wantRow || col != wantCol || ok != wantOK {
+				t.Errorf("size %v: secret %d changed the frame or cursor (%d,%d,%v vs %d,%d,%v)", size, i, row, col, ok, wantRow, wantCol, wantOK)
+			}
+		}
+	}
+}
