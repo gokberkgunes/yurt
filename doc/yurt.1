@@ -298,6 +298,14 @@ Done.
 .B esc
 cancels.
 .PP
+If the terminal sends text that is not UTF-8, or part of a paste is lost,
+the prompt says so and won't take
+.B enter
+until
+.B ctrl\-u
+clears the line. A passphrase prompt also refuses a paste with tabs, line
+breaks inside it, or control characters, rather than change it.
+.PP
 Pasted text goes in as one line. In the file browser it goes into the
 .B /
 text while you type it, and is dropped otherwise.
