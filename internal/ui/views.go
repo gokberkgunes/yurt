@@ -1022,15 +1022,16 @@ func (v *inputView) TextCursor() (row, col int, ok bool) {
 
 // Paste types pasted text. A copied line often ends in a line break,
 // which would otherwise become a space at the end of a passphrase.
-// Input that lost something on its way in is refused, and so is a hidden
-// paste that had to be changed: tabs, inner line breaks, control
-// characters. A passphrase must be exactly what was copied.
+// A paste belgi marks lossy may be incomplete (bytes that were not UTF-8,
+// text past 64 KiB, or a handoff in the middle of it): it is refused, and
+// so is a hidden paste that had to be changed: tabs, inner line breaks,
+// control characters. A passphrase must be exactly what was copied.
 func (v *inputView) Paste(a *App, text string, lossy bool) {
 	a.msg, a.msgErr = "", false
 	exact := v.ed.Paste(strings.TrimRight(text, "\r\n"))
 	switch {
 	case lossy:
-		v.refuse(a, "part of the paste was lost: it was not UTF-8, or too long")
+		v.refuse(a, "the paste may be incomplete")
 	case !exact && v.hidden:
 		v.refuse(a, "the paste has tabs, line breaks or control characters")
 	}

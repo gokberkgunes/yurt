@@ -396,3 +396,26 @@ func TestInvalidInputMessage(t *testing.T) {
 		t.Fatalf("after ctrl-u: %q", got)
 	}
 }
+
+// RECHECK-3 7: a paste marked lossy may only have crossed a handoff, with
+// every byte valid ASCII. The message must not blame the bytes; it shows
+// nothing of the secret, enter is refused, and ctrl-u recovers.
+func TestLossyPasteMessage(t *testing.T) {
+	a := &App{st: &state.Store{}}
+	a.push(&menuView{})
+	var got []string
+	v := &inputView{label: "New passphrase", hidden: true, done: func(s string) { got = append(got, s) }}
+	a.push(v)
+	v.Paste(a, "abcd", true)
+	if a.msg != "the paste may be incomplete. ctrl-u clears the line" {
+		t.Fatalf("message %q", a.msg)
+	}
+	typeKeys(a, "enter")
+	if len(got) != 0 || a.top() != v || strings.Contains(a.msg, "abcd") {
+		t.Fatalf("submitted %q, or the prompt closed, or the message shows the paste: %q", got, a.msg)
+	}
+	typeKeys(a, "ctrl-u", "o", "k", "enter")
+	if len(got) != 1 || got[0] != "ok" {
+		t.Fatalf("after ctrl-u: %q", got)
+	}
+}
