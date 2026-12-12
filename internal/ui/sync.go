@@ -2,10 +2,8 @@ package ui
 
 import (
 	"bytes"
-	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"unicode"
@@ -479,19 +477,13 @@ func (a *App) edit(e state.Entry) ([]byte, bool, error) {
 	if err := os.WriteFile(rp, repo, 0o600); err != nil {
 		return nil, false, err
 	}
-	args := strings.Fields(os.Getenv("EDITOR"))
-	if len(args) == 0 {
-		args = []string{"vi"}
-	}
+	args := editorArgs()
 	switch filepath.Base(args[0]) {
 	case "vim", "nvim":
 		args = append(args, "-d")
 	}
-	args = append(args, lp, rp)
-	cmd := exec.Command(args[0], args[1:]...)
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
-	if err := a.t.Run(cmd); err != nil { // ctrl-c reaches the editor alone
-		return nil, false, errors.New("editor failed")
+	if err := a.runEditor(append(args, lp, rp)); err != nil {
+		return nil, false, err
 	}
 	out, err := os.ReadFile(lp)
 	if err != nil {

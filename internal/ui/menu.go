@@ -174,20 +174,33 @@ func (a *App) editConfig() {
 		a.fail(err)
 		return
 	}
-	args := strings.Fields(os.Getenv("EDITOR"))
-	if len(args) == 0 {
-		args = []string{"vi"}
-	}
-	cmd := exec.Command(args[0], append(args[1:], a.cfgPath)...)
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
-	if err := a.t.Run(cmd); err != nil { // ctrl-c reaches the editor alone
-		a.fail(errors.New("editor failed"))
+	if err := a.runEditor(append(editorArgs(), a.cfgPath)); err != nil {
+		a.fail(err)
 		return
 	}
 	a.rescan()
 	if !a.msgErr {
 		a.say("config saved")
 	}
+}
+
+// editorArgs is $EDITOR as a command line, or vi.
+func editorArgs() []string {
+	if args := strings.Fields(os.Getenv("EDITOR")); len(args) > 0 {
+		return args
+	}
+	return []string{"vi"}
+}
+
+// runEditor runs an editor command line on the terminal, as its own job:
+// ctrl-c reaches the editor alone.
+func (a *App) runEditor(args []string) error {
+	cmd := exec.Command(args[0], args[1:]...)
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
+	if err := a.t.Run(cmd); err != nil {
+		return errors.New("editor failed")
+	}
+	return nil
 }
 
 // ignorePattern is the config pattern for one local path. Glob
