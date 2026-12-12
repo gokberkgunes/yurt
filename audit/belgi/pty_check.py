@@ -426,15 +426,21 @@ def generic_checks(argv, home):
         stopped = p.stopped(2) == signal.SIGSTOP
         termios.tcflow(p.slave, termios.TCOON)
         check("ctrl-z with output paused: still stops", stopped, f"status {p.status}")
+        p.screen.clear()  # so the menu seen next is drawn after resuming
         kill(p, signal.SIGCONT)
         back = p.until(lambda: p.poll() is None and p.raw() and menu_ok(p.screen))
+        if back:  # and it responds
+            before = p.screen.selected()
+            p.send(b"j")
+            back = p.until(lambda: p.screen.selected() not in (None, before), 2)
         check("ctrl-z with output paused: resumes and works", back, f"status {p.status}")
 
     def resized_while_stopped(p):
         if not ready("resize while stopped", p.until(lambda: menu_ok(p.screen))):
             return
         kill(p, signal.SIGSTOP)
-        p.stopped()
+        if not check("resize while stopped: stopped first", p.stopped() == signal.SIGSTOP):
+            return
         for rows, cols in ((12, 35), (30, 100)):  # shrink and grow back
             fcntl.ioctl(p.slave, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
             kill(p, signal.SIGWINCH)
@@ -553,18 +559,55 @@ def yurt_checks(binary, home):
         os.remove(key)
 
     # Typed text that can't be part of a passphrase must be refused, not
-    # dropped: x U+0085 y then xy, or x NUL y then xy, must make no key.
+    # dropped: with x U+0085 y or x NUL y typed, enter must leave the
+    # prompt open with the refusal on screen, and ctrl-u must recover.
     for name, typed in (("U+0085", "x\u0085y".encode()), ("NUL", b"x\x00y")):
         p, ok = new_passphrase(binary, home)
         try:
             if ready(f"typed {name}", ok):
-                p.send(typed + b"\rxy\r")
-                p.pump(2)
-                check(f"prompt: typed {name}, then a different repeat, makes no key", not os.path.exists(key))
+                p.send(typed + b"\r")
+                refused = p.until(lambda: "ctrl-u" in p.screen.line(p.screen.rows - 1))
+                check(f"prompt: typed {name} is refused, with the message shown",
+                      refused and p.poll() is None and "New passphrase" in p.screen.all_text())
+                p.send(b"\x15xy\r")
+                check(f"prompt: after typed {name}, ctrl-u recovers", p.until(lambda: "Repeat" in p.screen.all_text()))
+                check(f"prompt: typed {name} made no key", not os.path.exists(key))
         finally:
             p.close()
         if os.path.exists(key):
             os.remove(key)
+
+    # RECHECK-2 A: paste framing read together with ctrl-z, or held across
+    # it, survives the stop: the pasted q must not quit yurt afterwards.
+    for name, before, after in (
+            ("lone Escape, partial marker, then a stop", None, b"0~q\x1b[201~"),
+            ("ctrl-z with an opener behind it", b"\x1a\x1b[200~abc", b"q\x1b[201~"),
+            ("ctrl-z with a key and a partial opener behind it", b"\x1aj\x1b[20", b"0~q\x1b[201~")):
+        p = Proc([binary], home)
+        try:
+            if not ready(name, p.until(lambda: menu_ok(p.screen))):
+                continue
+            if before is None:
+                p.send(b"\x1b")
+                p.pump(0.13)
+                p.send(b"[20")
+                p.pump(0.12)
+                kill(p, signal.SIGTSTP)
+            else:
+                p.send(before)
+            stopped = p.stopped() == signal.SIGSTOP
+            kill(p, signal.SIGCONT)
+            back = p.until(lambda: p.raw() and menu_ok(p.screen))
+            if stopped and back:
+                p.pump(0.2)
+                p.send(after)
+                p.pump(0.5)
+            check(f"{name}: pasted q not run", stopped and back and p.poll() is None, f"exit {p.status}")
+            if p.poll() is None:
+                p.send(b"q")
+            check(f"{name}: a real q then quits", p.exited() == 0)
+        finally:
+            p.close()
 
     p = Proc([binary], home)
     try:
