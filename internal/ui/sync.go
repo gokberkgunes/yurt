@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 	"strings"
 	"unicode"
-	"unicode/utf8"
 
 	"github.com/gokberkgunes/belgi/term"
 
@@ -184,35 +183,35 @@ func side(r diff.Row, m term.Seg, st term.Style, bg term.Color) term.Line {
 }
 
 // wrap cuts lines, each starting with its mark, to no wider than w;
-// wrapped parts are indented under the mark.
+// wrapped parts are indented under the mark. A character that doesn't
+// fit after the mark goes to the next row, whose indent shrinks if the
+// character needs the room, so no row is wider than w and no text is
+// lost. Each glyph is measured once.
 func wrap(lines []term.Line, w int) []term.Line {
-	if w < 3 {
-		w = 3
-	}
+	w = max(w, 3) // a two-cell character always fits beside some indent
 	var out []term.Line
 	for _, l := range lines {
-		m := l[0]
-		cur := term.Line{m}
-		n := len(m.Text)
+		cur := term.Line{l[0]}
+		n := term.Width(l[0].Text)
 		for _, p := range l[1:] {
 			txt := term.Clean(p.Text)
-			st := p.St
-			for txt != "" {
-				part := term.Cut(txt, w-n)
-				// The row is full, or its next character is too wide
-				// for what is left: go on under the mark.
-				if part == "" && n > 2 {
+			start := 0 // where the part of txt not yet in cur begins
+			for i := 0; i < len(txt); {
+				size, gw := term.NextGlyph(txt[i:])
+				if n+gw > w {
+					if i > start {
+						cur = append(cur, term.Seg{Text: txt[start:i], St: p.St})
+					}
+					start = i
 					out = append(out, cur)
-					cur, n = term.Line{{Text: "  ", St: term.Plain}}, 2
-					continue
+					indent := min(2, w-gw)
+					cur, n = term.Line{{Text: strings.Repeat(" ", indent), St: term.Plain}}, indent
 				}
-				if part == "" { // a wide character wider than a whole row
-					_, size := utf8.DecodeRuneInString(txt)
-					part = txt[:size]
-				}
-				cur = append(cur, term.Seg{Text: part, St: st})
-				n += term.Width(part)
-				txt = txt[len(part):]
+				n += gw
+				i += size
+			}
+			if start < len(txt) {
+				cur = append(cur, term.Seg{Text: txt[start:], St: p.St})
 			}
 		}
 		out = append(out, cur)
@@ -236,13 +235,9 @@ func (v *diffView) Draw(a *App, w, h int) []term.Line {
 	for i, l := range body {
 		body[i] = append(term.Line{{Text: " ", St: term.Plain}}, l...)
 	}
-	bh := paneRows(h) - len(top)
-	if v.scroll > len(body)-bh {
-		v.scroll = len(body) - bh
-	}
-	if v.scroll < 0 {
-		v.scroll = 0
-	}
+	// The header can fill the pane, or more: then no body rows show.
+	bh := max(paneRows(h)-len(top), 0)
+	v.scroll = min(max(v.scroll, 0), max(len(body)-bh, 0))
 	end := min(len(body), v.scroll+bh)
 	d, f := filepath.Split(v.e.Local)
 	return frame(a, w, h, shortDir(a, d)+f, append(top, body[v.scroll:end]...), nil)
