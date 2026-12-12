@@ -37,8 +37,8 @@ export GOWORK="$PWD/go.work"
 ### Commands
 
 All of these passed on 2026-12-11 with Go 1.27.5 (linux/amd64), at belgi
-`280b47b`, yurt `812b094` plus these notes, and gungen
-`63e85a0`, after the recheck (below).
+`d99bcad`, yurt `ee686db` plus these notes, and gungen `63e85a0` (whose
+behavior changed through belgi), after the second recheck (below).
 
 1. **Tests:**
 
@@ -60,8 +60,7 @@ All of these passed on 2026-12-11 with Go 1.27.5 (linux/amd64), at belgi
    python3 yurt/audit/belgi/pty_check.py --self-test
    ```
 
-   The first gives 66 checks; all pass on `audit-fixes`, in two runs in
-   a row. The checks look at what is drawn (a small screen model replays
+   The first gives 80 checks; all pass on `audit-fixes`. The checks look at what is drawn (a small screen model replays
    the output) and at the full terminal settings, compared with those
    saved before yurt started. They also cover:
    - a real interactive bash, with an external editor;
@@ -74,9 +73,14 @@ All of these passed on 2026-12-11 with Go 1.27.5 (linux/amd64), at belgi
 
    Each section first checks that its starting point was reached. Two
    builds fail some of the checks:
-   - **The `belgi` branch** (belgi v0.1.0) fails 15.
-   - **The build the recheck examined** (belgi `8ea936a`, yurt `3ab6da7`)
-     fails 9, covering recheck findings 1, 2, 3, 5 and 6.
+   - **The `belgi` branch** (belgi v0.1.0) fails 18.
+   - **The build the first recheck examined** (belgi `8ea936a`, yurt
+     `3ab6da7`) fails 12, covering its findings 1, 2, 3, 5 and 6.
+   - **The build the second recheck examined** (belgi `280b47b`, yurt
+     `e782a1a`) fails 3, its finding A. Its finding D is a race: the pty
+     check may miss it, so the recheck's 100-round `job_recheck.py` is
+     the test for it (it failed at round 17 before the fix, and passed
+     all 100 after).
 
    `--self-test` shows the checks can fail. A correct stand-in program
    passes all the generic checks. Ten broken ones each miss one behavior
@@ -172,7 +176,34 @@ residual risk. All eight were confirmed and repaired:
 | 8 the harness's exit and setup checks were weak | Handled quits must exit 0. Setup is checked. There is a forced-exit check, and new checks for all of the above. | yurt `812b094` |
 | R1 the emergency reset after a half-written frame | Tested with a frame holding the lock past the wait: CAN follows the half sequence. Documented as best effort. | belgi `280b47b` |
 
+## The second recheck (RECHECK-2.md)
+
+Five more findings, all confirmed with the recheck's own tests before
+repair (`paste_recheck.py`, `job_recheck.py`, `close_recheck_test.go`),
+and passing them after:
+
+| Finding | Repair | Commits |
+|---|---|---|
+| A a handoff lost paste framing read with ctrl-z | Before a handoff drops unread keys, it keeps the paste framing among them: an open paste, a partial start marker, the rest of a marker after a lone Escape. A paste open across a handoff is `Lossy`. | belgi `1d8b185` |
+| B gungen's discard after a slow redraw broke a paste | `DiscardInput` reads and parses instead of flushing, keeping paste framing and dropping only keys. No timeout. | belgi `1d8b185` |
+| C a second Close could write to reused descriptors | `Close` ends the session even when the settings can't be restored. The recheck's test is kept as `close_recheck_test.go`. | belgi `3c82f21` |
+| D ctrl-c in the editor could still quit yurt | New `Term.Run(cmd)` runs a command as its own foreground job, so the keyboard's signals reach it alone. yurt's editor, sudo and git use it. | belgi `d99bcad`, yurt `df26228` |
+| E the refused-input message said "not UTF-8" for NUL and C1 | A message true for every kind. | yurt `e07bee8` |
+| harness gaps | The Ctrl-Z, resume and stop checks now need what they rely on. Typed controls need a live prompt, the message and Ctrl-U recovery. Finding A's three cases are checked. | yurt `ee686db` |
+
+The owner's decision stands: a paste waits for its end marker, with no
+timer, also in a handoff and a discard.
+
 ## Remaining limits
+
+- **`Suspend` with a function of your own** keeps the old race: a
+  program it starts shares the session's process group, so a ctrl-c
+  that kills it just as the function returns can be counted as a quit.
+  `Run` doesn't have this, and yurt no longer calls `Suspend`.
+- **A delayed arrow key:** if `\e[` arrives and the rest of an arrow key
+  comes more than 35 ms later, the held `\e[` resolves as Escape and
+  then keys, so in a prompt it closes the prompt. That's the cost of
+  holding `\e[` for a possible paste marker.
 
 - **Lone Escape:** a lone Escape can't be told from the Esc key, so it
   arrives after 35 ms. If a paste's start marker was split right after
