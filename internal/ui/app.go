@@ -140,6 +140,15 @@ func Run() error {
 			bottom = hintLine(hv.Hints(a))
 		}
 		lines = append(lines, spread(bottom, status(a.top()), w))
+		if tc, ok := a.top().(textCursor); ok {
+			if row, col, ok := tc.TextCursor(); ok {
+				a.t.ShowCursor(row, col)
+			} else {
+				a.t.HideCursor()
+			}
+		} else {
+			a.t.HideCursor()
+		}
 		if _, err := a.t.Draw(lines, a.bg); err != nil {
 			return err
 		}
@@ -153,6 +162,12 @@ func Run() error {
 		}
 		switch ev.Kind {
 		case term.EventKey:
+		case term.EventPaste:
+			if p, ok := a.top().(paster); ok {
+				a.msg, a.msgErr = "", false
+				p.Paste(a, ev.Text)
+			}
+			continue
 		case term.EventQuit:
 			// SIGTERM, SIGHUP and the like: close the terminal and go.
 			return nil
@@ -196,6 +211,15 @@ func (a *App) fail(err error)            { a.msg, a.msgErr = err.Error(), true }
 
 // typer is a view that may be taking text, where q is just a letter.
 type typer interface{ Typing() bool }
+
+// paster is a view that takes pasted text.
+type paster interface{ Paste(a *App, text string) }
+
+// textCursor is a view that shows the terminal's cursor where text goes.
+// row and col count from the top left of the screen.
+type textCursor interface {
+	TextCursor() (row, col int, ok bool)
+}
 
 func (v *inputView) Typing() bool { return true }
 

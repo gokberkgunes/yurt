@@ -159,3 +159,67 @@ func TestAddUsesFilesFromSecretWarning(t *testing.T) {
 		})
 	}
 }
+
+// The prompt edits with belgi's editor and puts the terminal's cursor
+// after the text before it, inside the frame.
+func TestInputViewEditsAndPlacesCursor(t *testing.T) {
+	a := &App{st: &state.Store{}}
+	var got string
+	v := &inputView{label: "Name", done: func(s string) { got = s }}
+	a.push(&menuView{})
+	a.push(v)
+	for _, k := range []string{"a", "c", "left", "b", "end", "x", "backspace"} {
+		v.Key(a, k)
+	}
+	v.Draw(a, 40, 10)
+	// " Name: " is 7 cells after the border; the cursor is after "abc".
+	if row, col, ok := v.TextCursor(); !ok || row != 1 || col != 1+7+3 {
+		t.Fatalf("cursor at %d,%d (%v)", row, col, ok)
+	}
+	v.Key(a, "enter")
+	if got != "abc" {
+		t.Fatalf("submitted %q", got)
+	}
+}
+
+// A hidden prompt shows nothing, and its cursor doesn't move, so the
+// passphrase length doesn't show either.
+func TestHiddenInputShowsNothing(t *testing.T) {
+	a := &App{st: &state.Store{}}
+	v := &inputView{label: "Passphrase", hidden: true, done: func(string) {}}
+	lines := v.Draw(a, 40, 10)
+	_, before, _ := v.TextCursor()
+	v.Paste(a, "secret\n")
+	lines = v.Draw(a, 40, 10)
+	if _, after, _ := v.TextCursor(); after != before {
+		t.Fatalf("cursor moved from %d to %d", before, after)
+	}
+	for _, l := range lines {
+		for _, s := range l {
+			if strings.Contains(s.Text, "secret") || strings.Contains(s.Text, "*") {
+				t.Fatalf("hidden text shown: %q", s.Text)
+			}
+		}
+	}
+	if v.ed.Text() != "secret" {
+		t.Fatalf("a pasted line break should be dropped, got %q", v.ed.Text())
+	}
+}
+
+// Paste goes into the / query while typing it, and is dropped otherwise,
+// so pasted text never runs as commands.
+func TestBrowserPaste(t *testing.T) {
+	home := t.TempDir()
+	a := &App{st: &state.Store{M: paths.Mapper{Home: home}, Ignore: paths.NewIgnore(nil)}}
+	v := &browserView{root: home, filter: true}
+	v.open(a, home, "")
+	v.Paste(a, "dd")
+	if v.query != "" || v.typing {
+		t.Fatalf("paste outside typing changed the query to %q", v.query)
+	}
+	v.typing = true
+	v.Paste(a, "a b\tc\n")
+	if v.query != "a b c" {
+		t.Fatalf("query = %q", v.query)
+	}
+}

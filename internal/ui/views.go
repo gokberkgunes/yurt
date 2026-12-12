@@ -12,6 +12,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/gokberkgunes/belgi"
@@ -501,6 +502,30 @@ func (v *browserView) find(d int, from0 bool) {
 	}
 }
 
+// Paste adds pasted text to the query while typing after /. Otherwise
+// it is dropped: pasted text is not a list of commands.
+func (v *browserView) Paste(a *App, text string) {
+	if !v.typing {
+		return
+	}
+	v.query += oneLine(text)
+	v.queryChanged(a)
+}
+
+// oneLine makes pasted text one line: line breaks and tabs become
+// spaces, other control characters go.
+func oneLine(s string) string {
+	return strings.Map(func(r rune) rune {
+		switch {
+		case r == '\n' || r == '\r' || r == '\t':
+			return ' '
+		case unicode.IsControl(r):
+			return -1
+		}
+		return r
+	}, strings.TrimRight(s, "\r\n"))
+}
+
 // typeQuery handles keys while typing after /.
 func (v *browserView) typeQuery(a *App, k string) {
 	switch {
@@ -518,6 +543,11 @@ func (v *browserView) typeQuery(a *App, k string) {
 	default:
 		return
 	}
+	v.queryChanged(a)
+}
+
+// queryChanged shows the query being typed and applies it.
+func (v *browserView) queryChanged(a *App) {
 	if v.typing {
 		a.say("/%s", v.query)
 	}
@@ -954,7 +984,8 @@ func (v *confirmView) Key(a *App, k string) {
 type inputView struct {
 	label     string
 	hidden    bool
-	text      []rune
+	ed        belgi.Editor
+	cursorCol int // where Draw put the text cursor, -1 for nowhere
 	details   []string
 	offset    int
 	blankHint string // trim input and keep the prompt open on blank submission
@@ -963,22 +994,38 @@ type inputView struct {
 }
 
 func (v *inputView) Draw(a *App, w, h int) []term.Line {
-	shown := string(v.text)
-	if v.hidden {
-		shown = ""
+	label := term.Line{{Text: " " + v.label + ": ", St: sBold}}
+	room := w - 2 - width(label) // inside the frame's borders
+	field, col := v.ed.Line(room)
+	if v.hidden { // show nothing, not even the length
+		field, col = nil, 0
 	}
-	body := []term.Line{{
-		{Text: " " + v.label + ": ", St: sBold}, {Text: shown, St: term.Plain}, {Text: "_", St: sDim},
-	}}
+	v.cursorCol = -1
+	if room > 0 && h >= 3 && w >= 6 { // frame draws nothing smaller
+		v.cursorCol = 1 + width(label) + col
+	}
+	body := []term.Line{append(label, field...)}
 	rows := paneRows(h) - 1
 	v.offset = min(v.offset, max(0, len(v.details)-rows))
 	return frame(a, w, h, "yurt", append(body, textLines(v.details[v.offset:min(len(v.details), v.offset+rows)])...), nil)
 }
 
+// TextCursor is where the terminal's cursor goes: on the first row
+// inside the frame, after the text before the cursor.
+func (v *inputView) TextCursor() (row, col int, ok bool) {
+	return 1, v.cursorCol, v.cursorCol >= 0
+}
+
+// Paste types pasted text. A copied line often ends in a line break,
+// which would otherwise become a space at the end of a passphrase.
+func (v *inputView) Paste(a *App, text string) {
+	v.ed.Paste(strings.TrimRight(text, "\r\n"))
+}
+
 func (v *inputView) Key(a *App, k string) {
 	switch {
 	case k == "enter":
-		text := string(v.text)
+		text := v.ed.Text()
 		if v.blankHint != "" {
 			text = strings.TrimSpace(text)
 			if text == "" {
@@ -990,10 +1037,6 @@ func (v *inputView) Key(a *App, k string) {
 		v.done(text)
 	case k == "esc":
 		a.pop()
-	case k == "backspace" && len(v.text) > 0:
-		v.text = v.text[:len(v.text)-1]
-	case k == "ctrl-u":
-		v.text = nil
 	case k == "pgup" && len(v.details) > 0:
 		v.offset = max(0, v.offset-max(1, page(a)-1))
 	case k == "pgdn" && len(v.details) > 0:
@@ -1001,7 +1044,7 @@ func (v *inputView) Key(a *App, k string) {
 	case k == "ctrl-p" && v.alternate != nil:
 		a.pop()
 		v.alternate()
-	case utf8.RuneCountInString(k) == 1:
-		v.text = append(v.text, []rune(k)...)
+	default:
+		v.ed.Key(k) // typing, and left, right, ctrl-u, ctrl-w and the like
 	}
 }
