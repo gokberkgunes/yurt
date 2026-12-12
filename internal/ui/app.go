@@ -163,10 +163,7 @@ func Run() error {
 		switch ev.Kind {
 		case term.EventKey:
 		case term.EventPaste:
-			if p, ok := a.top().(paster); ok {
-				a.msg, a.msgErr = "", false
-				p.Paste(a, ev.Text, ev.Lossy)
-			}
+			a.paste(ev.Text, ev.Lossy)
 			continue
 		case term.EventInvalid:
 			if in, ok := a.top().(invalidTaker); ok {
@@ -207,6 +204,15 @@ func Run() error {
 		a.top().Key(a, k)
 	}
 	return nil
+}
+
+// paste gives pasted text to the view on top, if it takes text. A view
+// clears the message only if it takes the paste: a refused paste
+// changes nothing.
+func (a *App) paste(text string, lossy bool) {
+	if p, ok := a.top().(paster); ok {
+		p.Paste(a, text, lossy)
+	}
 }
 
 func (a *App) top() View   { return a.views[len(a.views)-1] }

@@ -509,6 +509,7 @@ func (v *browserView) Paste(a *App, text string, lossy bool) {
 	if !v.typing {
 		return
 	}
+	a.msg, a.msgErr = "", false
 	v.query += oneLine(text)
 	v.queryChanged(a)
 }
@@ -1025,6 +1026,7 @@ func (v *inputView) TextCursor() (row, col int, ok bool) {
 // paste that had to be changed: tabs, inner line breaks, control
 // characters. A passphrase must be exactly what was copied.
 func (v *inputView) Paste(a *App, text string, lossy bool) {
+	a.msg, a.msgErr = "", false
 	exact := v.ed.Paste(strings.TrimRight(text, "\r\n"))
 	switch {
 	case lossy:

@@ -346,3 +346,24 @@ func TestHiddenFramesIgnoreTheSecret(t *testing.T) {
 		}
 	}
 }
+
+// L3: a paste the view refuses changes nothing, not even the message on
+// the bottom line. One it takes shows its own message.
+func TestRefusedPasteKeepsMessage(t *testing.T) {
+	home := t.TempDir()
+	a := &App{st: &state.Store{M: paths.Mapper{Home: home}, Ignore: paths.NewIgnore(nil)}}
+	v := &browserView{root: home, filter: true}
+	v.open(a, home, "")
+	a.push(&menuView{})
+	a.push(v)
+	a.say("dotfiles shown")
+	a.paste("q", false)
+	if a.msg != "dotfiles shown" {
+		t.Fatalf("a refused paste changed the message to %q", a.msg)
+	}
+	v.typing = true
+	a.paste("abc", false)
+	if a.msg != "/abc" {
+		t.Fatalf("an accepted paste shows %q, want /abc", a.msg)
+	}
+}
