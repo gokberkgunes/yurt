@@ -372,3 +372,27 @@ func TestRefusedPasteKeepsMessage(t *testing.T) {
 		t.Fatalf("an accepted paste shows %q, want /abc", a.msg)
 	}
 }
+
+// RECHECK-2 E: typed input that isn't text gets a message that is true
+// for every kind (bad UTF-8, NUL, C1), shows nothing of the secret, keeps
+// the prompt open, and ctrl-u recovers.
+func TestInvalidInputMessage(t *testing.T) {
+	a := &App{st: &state.Store{}}
+	a.push(&menuView{})
+	var got []string
+	v := &inputView{label: "New passphrase", hidden: true, done: func(s string) { got = append(got, s) }}
+	a.push(v)
+	typeKeys(a, "s", "e", "c")
+	v.Invalid(a)
+	if strings.Contains(a.msg, "UTF-8") || strings.Contains(a.msg, "sec") || !strings.Contains(a.msg, "ctrl-u") {
+		t.Fatalf("message %q", a.msg)
+	}
+	typeKeys(a, "enter")
+	if len(got) != 0 || a.top() != v {
+		t.Fatalf("refused input was submitted (%q) or the prompt closed", got)
+	}
+	typeKeys(a, "ctrl-u", "o", "k", "enter")
+	if len(got) != 1 || got[0] != "ok" {
+		t.Fatalf("after ctrl-u: %q", got)
+	}
+}

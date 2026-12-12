@@ -1036,10 +1036,11 @@ func (v *inputView) Paste(a *App, text string, lossy bool) {
 	}
 }
 
-// Invalid is called when the terminal sends bytes that are not UTF-8.
-// They are not typed, so the text is not what was meant.
+// Invalid is called when the terminal sends input that isn't text: bytes
+// that are not UTF-8, NUL or a C1 control. It is not typed, so the text
+// is not what was meant.
 func (v *inputView) Invalid(a *App) {
-	v.refuse(a, "the terminal sent text that is not UTF-8")
+	v.refuse(a, "the terminal sent something that can't be typed here")
 }
 
 func (v *inputView) refuse(a *App, why string) {
