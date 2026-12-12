@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Checks yurt's terminal behavior on a real pseudo-terminal.
 
-    make && python3 audit/belgi/pty_check.py ./yurt
+    make && python3 audit/belgi/pty_check_original.py ./yurt
 
 yurt runs with HOME set to a new temporary folder holding only
 doc/yurt.conf, so it never sees your files or your config. Only the
