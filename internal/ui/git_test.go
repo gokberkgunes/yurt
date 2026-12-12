@@ -2,6 +2,7 @@ package ui
 
 import (
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -171,5 +172,51 @@ func TestGitSyncSkipsOnlyPendingPaths(t *testing.T) {
 	a.sync()
 	if v, ok := a.top().(*diffView); !ok || v.e.Rel != independent {
 		t.Fatalf("want %q queued after a failed fetch, got %#v (%s)", independent, a.top(), a.msg)
+	}
+}
+
+// RECHECK-3 6: git's first stderr line stays in the error, whether the
+// command's error comes back directly or wrapped (Run joins it with any
+// trouble taking the terminal back), and the error chain stays intact.
+func TestGitDiagnosticSurvivesWrapping(t *testing.T) {
+	dir := t.TempDir()
+	write := func(script string) {
+		if err := os.WriteFile(filepath.Join(dir, "git"), []byte("#!/bin/sh\n"+script), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", dir)
+	direct := (*exec.Cmd).Run
+	wrapped := func(c *exec.Cmd) error { return errors.Join(c.Run(), nil) }
+	restoreFailed := errors.New("restore failed")
+	alsoFailed := func(c *exec.Cmd) error { return errors.Join(c.Run(), restoreFailed) }
+	for _, c := range []struct {
+		name, script string
+		start        func(*exec.Cmd) error
+		want         string
+	}{
+		{"direct", "echo first >&2; echo second >&2; exit 1\n", direct, "git commit: first: exit status 1"},
+		{"wrapped", "echo first >&2; exit 1\n", wrapped, "git commit: first: exit status 1"},
+		{"with a restore error", "echo first >&2; exit 1\n", alsoFailed, "git commit: first: exit status 1"},
+		{"no stderr", "exit 1\n", wrapped, "git commit: exit status 1"},
+	} {
+		write(c.script)
+		_, err := gitCheckout(dir).runWith(context.Background(), c.start, "commit")
+		if err == nil || !strings.HasPrefix(err.Error(), c.want) {
+			t.Errorf("%s: %v, want it to start %q", c.name, err, c.want)
+		}
+		var exit *exec.ExitError
+		if !errors.As(err, &exit) {
+			t.Errorf("%s: the exit error is no longer in the chain: %v", c.name, err)
+		}
+		if c.start != nil && strings.Contains(c.name, "restore") && !errors.Is(err, restoreFailed) {
+			t.Errorf("%s: the restore error was dropped: %v", c.name, err)
+		}
+	}
+	// Stderr is kept only up to a bound.
+	// Built-ins only: PATH holds just the fake git.
+	write("i=0; while [ $i -lt 20000 ]; do printf %050d 0 >&2; i=$((i+1)); done; exit 1\n")
+	if _, err := gitCheckout(dir).runWith(context.Background(), direct, "commit"); err == nil || len(err.Error()) > 8<<10 {
+		t.Errorf("a megabyte of stderr gave an error of %d bytes", len(err.Error()))
 	}
 }

@@ -98,11 +98,15 @@ func (repo gitCheckout) runWith(ctx context.Context, start func(*exec.Cmd) error
 		cmd.Env = append(cmd.Env, "GIT_TERMINAL_PROMPT=0", "GIT_ASKPASS=/bin/false", "SSH_ASKPASS_REQUIRE=never")
 		cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	}
-	var out, stderr bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &out, &stderr
+	var out bytes.Buffer
+	stderr := &headWriter{max: 4 << 10}
+	cmd.Stdout, cmd.Stderr = &out, stderr
 	err := start(cmd)
-	if _, ok := err.(*exec.ExitError); ok && stderr.Len() > 0 {
-		line, _, _ := strings.Cut(strings.TrimSpace(stderr.String()), "\n")
+	// errors.As: Run returns the exit error joined with any trouble
+	// taking the terminal back. Wrapping keeps all of it in the chain.
+	var exit *exec.ExitError
+	if errors.As(err, &exit) && stderr.buf.Len() > 0 {
+		line, _, _ := strings.Cut(strings.TrimSpace(stderr.buf.String()), "\n")
 		err = fmt.Errorf("git %s: %s: %w", args[0], line, err)
 	} else if err != nil {
 		err = fmt.Errorf("git %s: %w", args[0], err)
@@ -301,4 +305,18 @@ func gitPaths(out string) []string {
 func gitExitOne(err error) bool {
 	var exit *exec.ExitError
 	return errors.As(err, &exit) && exit.ExitCode() == 1
+}
+
+// headWriter keeps the first max bytes written to it and drops the rest,
+// so a command's stderr can't grow without bound.
+type headWriter struct {
+	buf bytes.Buffer
+	max int
+}
+
+func (w *headWriter) Write(p []byte) (int, error) {
+	if room := w.max - w.buf.Len(); room > 0 {
+		w.buf.Write(p[:min(len(p), room)])
+	}
+	return len(p), nil
 }
