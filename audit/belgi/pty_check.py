@@ -166,6 +166,10 @@ class Screen:
     def line(self, y):
         return "".join(self.text[y])
 
+    def cursor(self):
+        """Where the terminal's cursor is, or None while it is hidden."""
+        return (self.y, self.x) if "25" in self.modes else None
+
     def all_text(self):
         return "\n".join(self.line(y) for y in range(self.rows))
 
@@ -309,6 +313,12 @@ def kill(p, sig):
             pass
 
 
+def ready(name, ok):
+    """Records whether a section's starting point was reached; its other
+    checks are only meaningful if it was."""
+    return check(f"{name}: ready", ok)
+
+
 def frame_ok(screen):
     """The frame's corners are where the screen size puts them."""
     r, c = screen.rows - 2, screen.cols - 1  # the last row is the status line
@@ -337,6 +347,7 @@ def generic_checks(argv, home):
     section starts a new process, so one failure can't hide the rest."""
 
     def start(p):
+        # Not gated: what start draws is what these checks are about.
         p.until(lambda: menu_ok(p.screen) and frame_ok(p.screen))
         check("start: alternate screen on", "1049" in p.screen.modes)
         check("start: bracketed paste on", "2004" in p.screen.modes)
@@ -349,7 +360,8 @@ def generic_checks(argv, home):
         check("resize: frame and menu repainted at 120x40", ok)
 
     def split_paste(p):
-        p.until(lambda: menu_ok(p.screen))
+        if not ready("split paste", p.until(lambda: menu_ok(p.screen))):
+            return
         before = p.screen.selected()
         p.send(b"\x1b[20")
         time.sleep(0.15)
@@ -365,7 +377,8 @@ def generic_checks(argv, home):
         check("paste: a key afterwards still works", moved, f"selection {p.screen.selected()}")
 
     def interrupted_paste(p):
-        p.until(lambda: menu_ok(p.screen))
+        if not ready("interrupted paste", p.until(lambda: menu_ok(p.screen))):
+            return
         p.send(b"\x1b[200~abc")
         p.pump(0.2)
         kill(p, signal.SIGTSTP)
@@ -378,7 +391,8 @@ def generic_checks(argv, home):
         check("paste interrupted by SIGTSTP: rest not run as keys", p.poll() is None, f"exit {p.status}")
 
     def ctrl_z_and_q(p):
-        p.until(lambda: menu_ok(p.screen))
+        if not ready("ctrl-z", p.until(lambda: menu_ok(p.screen))):
+            return
         p.send(b"\x1a")
         check("ctrl-z: stops with SIGSTOP", p.stopped() == signal.SIGSTOP, f"stop signal {p.stop_signal}")
         check("ctrl-z: terminal settings restored while stopped", p.stop_signal and p.restored())
@@ -394,13 +408,50 @@ def generic_checks(argv, home):
         check("q: alternate screen and bracketed paste turned off",
               not p.screen.modes & {"1049", "2004"} and {"1049", "2004"} <= p.screen.seen)
 
-    for body in (start, split_paste, interrupted_paste, ctrl_z_and_q):
+    def slow_paste(p):
+        if not ready("slow paste", p.until(lambda: menu_ok(p.screen))):
+            return
+        p.send(b"\x1b[200~abc")
+        p.pump(1.3)  # longer than any quiet timer a parser might use
+        p.send(b"q\x1b[201~")
+        p.pump(0.5)
+        check("paste with a 1.3 s pause inside: rest not run as keys", p.poll() is None, f"exit {p.status}")
+
+    def stop_paused(p):
+        if not ready("ctrl-z, output paused", p.until(lambda: menu_ok(p.screen))):
+            return
+        termios.tcflow(p.slave, termios.TCOOFF)
+        p.send(b"\x1a")
+        time.sleep(0.5)
+        stopped = p.stopped(2) == signal.SIGSTOP
+        termios.tcflow(p.slave, termios.TCOON)
+        check("ctrl-z with output paused: still stops", stopped, f"status {p.status}")
+        kill(p, signal.SIGCONT)
+        back = p.until(lambda: p.poll() is None and p.raw() and menu_ok(p.screen))
+        check("ctrl-z with output paused: resumes and works", back, f"status {p.status}")
+
+    def resized_while_stopped(p):
+        if not ready("resize while stopped", p.until(lambda: menu_ok(p.screen))):
+            return
+        kill(p, signal.SIGSTOP)
+        p.stopped()
+        for rows, cols in ((12, 35), (30, 100)):  # shrink and grow back
+            fcntl.ioctl(p.slave, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
+            kill(p, signal.SIGWINCH)
+        p.screen.clear()  # what the shrink may have done to the screen
+        kill(p, signal.SIGCONT)
+        ok = p.until(lambda: menu_ok(p.screen) and frame_ok(p.screen))
+        check("resized while stopped, same size again: repainted", ok)
+
+    for body in (start, split_paste, interrupted_paste, slow_paste, stop_paused, resized_while_stopped,
+                 ctrl_z_and_q):
         section(argv, home, body)
 
     for sig in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT, signal.SIGQUIT):
         p = Proc(argv, home)
         try:
-            p.until(lambda: menu_ok(p.screen))
+            if not ready(sig.name, p.until(lambda: menu_ok(p.screen))):
+                continue
             kill(p, sig)
             status = p.exited()
             p.pump(0.2)
@@ -411,70 +462,114 @@ def generic_checks(argv, home):
 
     p = Proc(argv, home)
     try:
-        p.until(lambda: menu_ok(p.screen))
+        ok = ready("closed pty", p.until(lambda: menu_ok(p.screen)))
         os.close(p.master)  # the terminal window is closed: a real hangup
         p.master = os.open("/dev/null", os.O_RDONLY)
         os.close(p.slave)
         p.slave = os.open("/dev/null", os.O_RDONLY)
-        check("closed pty (real hangup): exits", p.exited(5) is not None)
+        if ok:
+            check("closed pty (real hangup): exits", p.exited(5) is not None)
     finally:
         p.close()
 
+    def stalled(name, p, ok):
+        """The first SIGTERM must end a stalled program with status 0. If it
+        doesn't, a second signal must force the exit with 128 plus its
+        number, and the settings restored either way."""
+        if not ready(name, ok):
+            return
+        time.sleep(0.2)
+        kill(p, signal.SIGTERM)
+        status = p.exited(3)
+        check(f"{name}: first SIGTERM exits 0 with settings restored", status == 0 and p.restored(),
+              f"status {status}")
+        if status is None:
+            kill(p, signal.SIGHUP)
+            status = p.exited(3)
+            check(f"{name}: a second signal forces exit 129 with settings restored",
+                  status == 128 + signal.SIGHUP and p.restored(), f"status {status}")
+
     p = Proc(argv, home)
     try:
-        p.until(lambda: menu_ok(p.screen))
+        ok = p.until(lambda: menu_ok(p.screen))
         termios.tcflow(p.slave, termios.TCOOFF)  # the terminal stops reading
         p.send(b"jjjj")
-        time.sleep(0.3)
-        kill(p, signal.SIGTERM)
-        status = p.exited(5)
-        check("stalled output: SIGTERM exits with settings restored", status is not None and p.restored(),
-              f"status {status}")
+        stalled("stalled output", p, ok)
     finally:
         p.close()
 
     p = Proc(argv, home, paused=True)
     try:
-        p.until(lambda: p.raw(), 5)
-        time.sleep(0.2)
-        kill(p, signal.SIGTERM)
-        status = p.exited(5)
-        check("stalled start: SIGTERM leaves the settings as they were", status is not None and p.restored(),
-              f"status {status}")
+        stalled("stalled start", p, p.until(lambda: p.raw(), 5))
     finally:
         p.close()
+
+
+def new_passphrase(binary, home):
+    """yurt at Encryption, m: the New passphrase prompt, or None."""
+    p = Proc([binary], home)
+    if not p.until(lambda: menu_ok(p.screen)):
+        return p, False
+    goto(p, "Encryption")
+    p.send(b"\r")
+    p.until(lambda: "make key" in p.screen.all_text())
+    p.send(b"m")
+    return p, p.until(lambda: "New passphrase" in p.screen.all_text())
 
 
 def yurt_checks(binary, home):
     """Checks of yurt's own screens."""
-    p = Proc([binary], home)
+    key = os.path.join(home, ".config", "yurt", "key.age")
+    p, ok = new_passphrase(binary, home)
     try:
-        p.until(lambda: menu_ok(p.screen))
-        goto(p, "Encryption")
-        p.send(b"\r")
-        p.until(lambda: "make key" in p.screen.all_text())
-        p.send(b"m")
-        ok = p.until(lambda: "New passphrase" in p.screen.all_text())
-        check("prompt: Encryption, m opens New passphrase", ok)
-        p.send(b"\x1b[200~dummy-pass\n\x1b[201~")
-        p.pump(0.3)
-        check("prompt: a pasted passphrase is not shown", "dummy-pass" not in p.screen.all_text())
-        check("prompt: the trailing line break did not submit it", "New passphrase" in p.screen.all_text())
-        p.send(b"\r")
-        ok = p.until(lambda: "Repeat" in p.screen.all_text())
-        check("prompt: enter submits, Repeat asks again", ok)
-        p.send(b"dummy-pass\r")
-        made = p.until(lambda: "key made" in p.screen.all_text(), 15)
-        check("prompt: matching passphrases make the key", made and
-              os.path.exists(os.path.join(home, ".config", "yurt", "key.age")))
-        p.send(b"q")
-        p.exited()
+        if ready("prompt", ok):
+            start = p.screen.cursor()
+            check("prompt: the terminal cursor is shown", start is not None)
+            for ch in b"dum":
+                p.send(bytes([ch]))
+                p.pump(0.1)
+            check("prompt: hidden, the cursor doesn't move as you type", p.screen.cursor() == start,
+                  f"{start} -> {p.screen.cursor()}")
+            p.send(b"\x15")  # ctrl-u
+            # The paste comes in pieces, its opener split, as over a slow
+            # link: it must still be one paste, with no Escape closing the
+            # prompt, and its line break must not submit it.
+            for piece in (b"\x1b[20", b"0~dummy", b"-pass\n", b"\x1b[201~"):
+                p.send(piece)
+                p.pump(0.2)
+            check("prompt: a fragmented paste keeps the prompt open", "New passphrase" in p.screen.all_text())
+            check("prompt: a pasted passphrase is not shown", "dummy-pass" not in p.screen.all_text())
+            p.send(b"\r")
+            ok = p.until(lambda: "Repeat" in p.screen.all_text())
+            check("prompt: enter submits, Repeat asks again", ok)
+            p.send(b"dummy-pass\r")
+            made = p.until(lambda: "key made" in p.screen.all_text(), 15)
+            check("prompt: matching passphrases make the key", made and os.path.exists(key))
+            p.send(b"q")
+            p.exited()
     finally:
         p.close()
+    if os.path.exists(key):
+        os.remove(key)
+
+    # Typed text that can't be part of a passphrase must be refused, not
+    # dropped: x U+0085 y then xy, or x NUL y then xy, must make no key.
+    for name, typed in (("U+0085", "x\u0085y".encode()), ("NUL", b"x\x00y")):
+        p, ok = new_passphrase(binary, home)
+        try:
+            if ready(f"typed {name}", ok):
+                p.send(typed + b"\rxy\r")
+                p.pump(2)
+                check(f"prompt: typed {name}, then a different repeat, makes no key", not os.path.exists(key))
+        finally:
+            p.close()
+        if os.path.exists(key):
+            os.remove(key)
 
     p = Proc([binary], home)
     try:
-        p.until(lambda: menu_ok(p.screen))
+        if not ready("browser", p.until(lambda: menu_ok(p.screen))):
+            return
         goto(p, "Add files")
         p.send(b"\r")
         p.pump(0.5)
@@ -539,6 +634,27 @@ def job_checks(binary, home):
         check("bash: fg brings yurt back", p.until(lambda: menu_ok(p.screen), 5))
         os.write(p.master, b"q")
         check("bash: q returns to the prompt", expect("PROMPT> "))
+
+        # A real external program: Edit config runs EDITOR. Ctrl-Z stops
+        # both, fg resumes, ctrl-c ends only the editor, q ends yurt.
+        editor = os.path.join(home, "slow-editor")
+        with open(editor, "w") as f:
+            f.write("#!/bin/sh\necho EDIT-UP\nexec sleep 30\n")
+        os.chmod(editor, 0o755)
+        os.write(p.master, f"EDITOR={editor} {binary}\n".encode())
+        if ready("bash editor", p.until(lambda: menu_ok(p.screen), 5)):
+            goto(p, "Edit config")
+            os.write(p.master, b"\r")
+            check("bash: Edit config starts the editor", expect("EDIT-UP"))
+            os.write(p.master, b"\x1a")
+            check("bash: ctrl-z in the editor gives the shell the prompt", expect("PROMPT> "))
+            os.write(p.master, b"fg\n")
+            time.sleep(0.5)
+            os.write(p.master, b"\x03")
+            back = p.until(lambda: menu_ok(p.screen), 5)
+            check("bash: ctrl-c ends only the editor; yurt is back", back and not expect("PROMPT> ", 0.5))
+            os.write(p.master, b"q")
+            check("bash: then q returns to the prompt", expect("PROMPT> "))
     finally:
         p.close()
 
@@ -559,6 +675,7 @@ def w(s):
             time.sleep(0.01)
         except InterruptedError:
             pass
+    return not data
 menu = ["Sync", "Status", "Tracked", "Add files", "Encryption", "Edit config", "Quit"]
 sel, quit_count = 0, [0]
 saved = termios.tcgetattr(0)
@@ -583,12 +700,14 @@ def enter():
     draw()
 def leave():
     if "restore" not in broken: termios.tcsetattr(0, termios.TCSAFLUSH, saved)
-    w("\x1b[?2004l\x1b[?1049l")
+    return w("\x1b[?2004l\x1b[?1049l")
 def stop(*_):
     leave(); os.kill(os.getpid(), signal.SIGSTOP); enter()
 def quit_(*_):
     if "signals" in broken: os._exit(1)
-    leave(); os._exit(0)
+    written = leave()
+    if "badexit" in broken and not written: os._exit(7)  # restored, but fails
+    os._exit(0)
 for s in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT, signal.SIGQUIT): signal.signal(s, quit_)
 signal.signal(signal.SIGTSTP, stop if "stop" not in broken else signal.SIG_IGN)
 signal.signal(signal.SIGWINCH, lambda *_: draw())
@@ -648,6 +767,7 @@ BREAKS = {
     "stop": "ctrl-z: stops with SIGSTOP",
     "restore": "terminal settings fully restored",
     "signals": "SIGTERM: exits 0",
+    "badexit": "stalled output: first SIGTERM exits 0",
 }
 
 
