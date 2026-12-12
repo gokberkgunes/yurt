@@ -2,6 +2,7 @@ package ui
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -504,7 +505,7 @@ func (v *browserView) find(d int, from0 bool) {
 
 // Paste adds pasted text to the query while typing after /. Otherwise
 // it is dropped: pasted text is not a list of commands.
-func (v *browserView) Paste(a *App, text string) {
+func (v *browserView) Paste(a *App, text string, lossy bool) {
 	if !v.typing {
 		return
 	}
@@ -985,7 +986,8 @@ type inputView struct {
 	label     string
 	hidden    bool
 	ed        belgi.Editor
-	cursorCol int // where Draw put the text cursor, -1 for nowhere
+	refused   string // why enter is refused until ctrl-u, "" if it isn't
+	cursorCol int    // where Draw put the text cursor, -1 for nowhere
 	details   []string
 	offset    int
 	blankHint string // trim input and keep the prompt open on blank submission
@@ -1018,12 +1020,34 @@ func (v *inputView) TextCursor() (row, col int, ok bool) {
 
 // Paste types pasted text. A copied line often ends in a line break,
 // which would otherwise become a space at the end of a passphrase.
-func (v *inputView) Paste(a *App, text string) {
-	v.ed.Paste(strings.TrimRight(text, "\r\n"))
+// Input that lost something on its way in is refused, and so is a hidden
+// paste that had to be changed: tabs, inner line breaks, control
+// characters. A passphrase must be exactly what was copied.
+func (v *inputView) Paste(a *App, text string, lossy bool) {
+	exact := v.ed.Paste(strings.TrimRight(text, "\r\n"))
+	switch {
+	case lossy:
+		v.refuse(a, "part of the paste was lost: it was not UTF-8, or too long")
+	case !exact && v.hidden:
+		v.refuse(a, "the paste has tabs, line breaks or control characters")
+	}
+}
+
+// Invalid is called when the terminal sends bytes that are not UTF-8.
+// They are not typed, so the text is not what was meant.
+func (v *inputView) Invalid(a *App) {
+	v.refuse(a, "the terminal sent text that is not UTF-8")
+}
+
+func (v *inputView) refuse(a *App, why string) {
+	v.refused = why
+	a.fail(errors.New(why + ". ctrl-u clears the line"))
 }
 
 func (v *inputView) Key(a *App, k string) {
 	switch {
+	case k == "enter" && v.refused != "":
+		a.fail(errors.New(v.refused + ". ctrl-u clears the line"))
 	case k == "enter":
 		text := v.ed.Text()
 		if v.blankHint != "" {
@@ -1044,6 +1068,9 @@ func (v *inputView) Key(a *App, k string) {
 	case k == "ctrl-p" && v.alternate != nil:
 		a.pop()
 		v.alternate()
+	case k == "ctrl-u":
+		v.refused = ""
+		v.ed.Key(k)
 	default:
 		v.ed.Key(k) // typing, and left, right, ctrl-u, ctrl-w and the like
 	}

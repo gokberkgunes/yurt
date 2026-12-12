@@ -189,7 +189,7 @@ func TestHiddenInputShowsNothing(t *testing.T) {
 	v := &inputView{label: "Passphrase", hidden: true, done: func(string) {}}
 	lines := v.Draw(a, 40, 10)
 	_, before, _ := v.TextCursor()
-	v.Paste(a, "secret\n")
+	v.Paste(a, "secret\n", false)
 	lines = v.Draw(a, 40, 10)
 	if _, after, _ := v.TextCursor(); after != before {
 		t.Fatalf("cursor moved from %d to %d", before, after)
@@ -213,13 +213,107 @@ func TestBrowserPaste(t *testing.T) {
 	a := &App{st: &state.Store{M: paths.Mapper{Home: home}, Ignore: paths.NewIgnore(nil)}}
 	v := &browserView{root: home, filter: true}
 	v.open(a, home, "")
-	v.Paste(a, "dd")
+	v.Paste(a, "dd", false)
 	if v.query != "" || v.typing {
 		t.Fatalf("paste outside typing changed the query to %q", v.query)
 	}
 	v.typing = true
-	v.Paste(a, "a b\tc\n")
+	v.Paste(a, "a b\tc\n", false)
 	if v.query != "a b c" {
 		t.Fatalf("query = %q", v.query)
+	}
+}
+
+// typeKeys sends each key to the view on top.
+func typeKeys(a *App, keys ...string) {
+	for _, k := range keys {
+		a.top().Key(a, k)
+	}
+}
+
+// H1: a valid U+FFFD is part of the passphrase. "x�y" and "xy"
+// must not confirm each other. No key is written: askNew only calls back.
+func TestNewPassphraseKeepsReplacementCharacter(t *testing.T) {
+	a := &App{st: &state.Store{}}
+	a.push(&menuView{})
+	var got []string
+	a.askNew(func(p string) { got = append(got, p) })
+	typeKeys(a, "x", "�", "y", "enter", "x", "y", "enter")
+	if len(got) != 0 || !a.msgErr {
+		t.Fatalf("different passphrases confirmed: %q (msg %q)", got, a.msg)
+	}
+	a.askNew(func(p string) { got = append(got, p) })
+	typeKeys(a, "x", "�", "y", "enter", "x", "�", "y", "enter")
+	if len(got) != 1 || got[0] != "x�y" {
+		t.Fatalf("matching passphrases gave %q", got)
+	}
+}
+
+// H1: input that lost something on its way in, malformed bytes or a cut
+// paste, is refused until ctrl-u clears the line, in every prompt. A
+// hidden prompt also refuses a paste it would have to change.
+func TestPromptRefusesChangedInput(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		hidden bool
+		input  func(a *App, v *inputView)
+		refuse bool
+	}{
+		{"malformed typed bytes", false, func(a *App, v *inputView) { v.Invalid(a); typeKeys(a, "a") }, true},
+		{"malformed typed bytes, hidden", true, func(a *App, v *inputView) { typeKeys(a, "a"); v.Invalid(a) }, true},
+		{"lossy paste", false, func(a *App, v *inputView) { v.Paste(a, "ab", true) }, true},
+		{"lossy paste, hidden", true, func(a *App, v *inputView) { v.Paste(a, "ab", true) }, true},
+		{"tab in a hidden paste", true, func(a *App, v *inputView) { v.Paste(a, "a\tb", false) }, true},
+		{"line break inside a hidden paste", true, func(a *App, v *inputView) { v.Paste(a, "a\nb", false) }, true},
+		{"tab in a visible paste becomes a space", false, func(a *App, v *inputView) { v.Paste(a, "a\tb", false) }, false},
+		{"trailing line break, hidden", true, func(a *App, v *inputView) { v.Paste(a, "ab\r\n", false) }, false},
+		{"U+FFFD, hidden", true, func(a *App, v *inputView) { v.Paste(a, "a\ufffdb", false) }, false},
+	} {
+		a := &App{st: &state.Store{}}
+		a.push(&menuView{})
+		var got []string
+		v := &inputView{label: "P", hidden: c.hidden, done: func(s string) { got = append(got, s) }}
+		a.push(v)
+		c.input(a, v)
+		typeKeys(a, "enter")
+		if refused := len(got) == 0; refused != c.refuse {
+			t.Errorf("%s: refused %v, want %v (got %q, msg %q)", c.name, refused, c.refuse, got, a.msg)
+			continue
+		}
+		if !c.refuse {
+			continue
+		}
+		if !a.msgErr || a.top() != v {
+			t.Errorf("%s: refused without an error, or the prompt closed (msg %q)", c.name, a.msg)
+		}
+		typeKeys(a, "a") // still refused: only clearing the line helps
+		if typeKeys(a, "enter"); len(got) != 0 {
+			t.Errorf("%s: accepted after more typing: %q", c.name, got)
+		}
+		typeKeys(a, "ctrl-u", "o", "k", "enter")
+		if len(got) != 1 || got[0] != "ok" {
+			t.Errorf("%s: after ctrl-u got %q", c.name, got)
+		}
+	}
+}
+
+// H1: a passphrase typed through the prompt unlocks a key made with the
+// same characters, U+FFFD included. A throwaway key in a temp folder.
+func TestPromptPassphraseUnlocksKey(t *testing.T) {
+	keyPath := filepath.Join(t.TempDir(), "key.age")
+	secret := "pä�ss 日本"
+	if _, err := crypt.Generate(keyPath, secret); err != nil {
+		t.Fatal(err)
+	}
+	a := &App{st: &state.Store{}}
+	a.push(&menuView{})
+	var typed string
+	a.push(&inputView{label: "Passphrase", hidden: true, done: func(p string) { typed = p }})
+	for _, r := range secret {
+		typeKeys(a, string(r))
+	}
+	typeKeys(a, "enter")
+	if _, err := crypt.Load(keyPath, typed); err != nil {
+		t.Fatalf("the typed passphrase did not unlock the key: %v", err)
 	}
 }

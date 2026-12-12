@@ -165,7 +165,12 @@ func Run() error {
 		case term.EventPaste:
 			if p, ok := a.top().(paster); ok {
 				a.msg, a.msgErr = "", false
-				p.Paste(a, ev.Text)
+				p.Paste(a, ev.Text, ev.Lossy)
+			}
+			continue
+		case term.EventInvalid:
+			if in, ok := a.top().(invalidTaker); ok {
+				in.Invalid(a)
 			}
 			continue
 		case term.EventQuit:
@@ -218,8 +223,14 @@ func (a *App) fail(err error)            { a.msg, a.msgErr = err.Error(), true }
 // typer is a view that may be taking text, where q is just a letter.
 type typer interface{ Typing() bool }
 
-// paster is a view that takes pasted text.
-type paster interface{ Paste(a *App, text string) }
+// paster is a view that takes pasted text. lossy says part of it was
+// lost: bytes that were not UTF-8, or text past belgi's 64 KiB.
+type paster interface {
+	Paste(a *App, text string, lossy bool)
+}
+
+// invalidTaker is a view that must know when typed bytes were not UTF-8.
+type invalidTaker interface{ Invalid(a *App) }
 
 // textCursor is a view that shows the terminal's cursor where text goes.
 // row and col count from the top left of the screen.
