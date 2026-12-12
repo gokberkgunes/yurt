@@ -118,42 +118,8 @@ func Run() error {
 	a.rescan()
 	for !a.quit && len(a.views) > 0 {
 		a.finishGitFetch()
-		hints := a.conf().Hints // before the bottom line, so a bad file shows
-		w, h := a.t.Size()
-		h-- // the bottom line
-		if l, ok := a.top().(lister); ok {
-			l.cur().n = 0 // set again by the draw, if it shows a list
-		}
-		lines := a.top().Draw(a, w, h)
-		if len(lines) > h {
-			lines = lines[:h]
-		}
-		for len(lines) < h {
-			lines = append(lines, nil)
-		}
-		if km, ok := a.top().(keyMenu); ok {
-			if p, pairs := km.KeyMenu(); p != "" {
-				overlayKeys(lines, pairs, w)
-			}
-		}
-		st := sDim
-		if a.msgErr {
-			st = sRed
-		}
-		bottom := term.Text(a.msg, st)
-		if hv, ok := a.top().(hinter); ok && a.msg == "" && hints {
-			bottom = hintLine(hv.Hints(a))
-		}
-		lines = append(lines, spread(bottom, status(a.top()), w))
-		if tc, ok := a.top().(textCursor); ok {
-			if row, col, ok := tc.TextCursor(); ok {
-				a.t.ShowCursor(row, col)
-			} else {
-				a.t.HideCursor()
-			}
-		} else {
-			a.t.HideCursor()
-		}
+		lines := a.frame()
+		a.placeCursor()
 		if _, err := a.t.Draw(lines, a.bg); err != nil {
 			if errors.Is(err, term.ErrInterrupted) {
 				return nil // a quit signal, and the terminal stopped reading
@@ -212,6 +178,50 @@ func Run() error {
 		a.top().Key(a, k)
 	}
 	return nil
+}
+
+// frame is the screen: the view on top, cut or padded to fit, with its
+// key menu over it, and the bottom line.
+func (a *App) frame() []term.Line {
+	hints := a.conf().Hints // before the bottom line, so a bad file shows
+	w, h := a.t.Size()
+	h-- // the bottom line
+	if l, ok := a.top().(lister); ok {
+		l.cur().n = 0 // set again by the draw, if it shows a list
+	}
+	lines := a.top().Draw(a, w, h)
+	if len(lines) > h {
+		lines = lines[:h]
+	}
+	for len(lines) < h {
+		lines = append(lines, nil)
+	}
+	if km, ok := a.top().(keyMenu); ok {
+		if p, pairs := km.KeyMenu(); p != "" {
+			overlayKeys(lines, pairs, w)
+		}
+	}
+	st := sDim
+	if a.msgErr {
+		st = sRed
+	}
+	bottom := term.Text(a.msg, st)
+	if hv, ok := a.top().(hinter); ok && a.msg == "" && hints {
+		bottom = hintLine(hv.Hints(a))
+	}
+	return append(lines, spread(bottom, status(a.top()), w))
+}
+
+// placeCursor shows the terminal's cursor where the view on top types,
+// and hides it otherwise.
+func (a *App) placeCursor() {
+	if tc, ok := a.top().(textCursor); ok {
+		if row, col, ok := tc.TextCursor(); ok {
+			a.t.ShowCursor(row, col)
+			return
+		}
+	}
+	a.t.HideCursor()
 }
 
 // paste gives pasted text to the view on top, if it takes text. A view
