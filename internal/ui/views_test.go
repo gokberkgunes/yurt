@@ -268,6 +268,11 @@ func TestPromptRefusesChangedInput(t *testing.T) {
 		{"tab in a visible paste becomes a space", false, func(a *App, v *inputView) { v.Paste(a, "a\tb", false) }, false},
 		{"trailing line break, hidden", true, func(a *App, v *inputView) { v.Paste(a, "ab\r\n", false) }, false},
 		{"U+FFFD, hidden", true, func(a *App, v *inputView) { v.Paste(a, "a\ufffdb", false) }, false},
+		// RECHECK 1: a typed character the editor won't take is refused,
+		// not dropped; an editing key it doesn't use is just ignored.
+		{"typed C1 control, hidden", true, func(a *App, v *inputView) { typeKeys(a, "x", "\u0085", "y") }, true},
+		{"typed NUL arrives as invalid", true, func(a *App, v *inputView) { typeKeys(a, "x"); v.Invalid(a); typeKeys(a, "y") }, true},
+		{"an unused editing key", true, func(a *App, v *inputView) { typeKeys(a, "a", "up", "tab", "b") }, false},
 	} {
 		a := &App{st: &state.Store{}}
 		a.push(&menuView{})

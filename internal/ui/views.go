@@ -1075,6 +1075,11 @@ func (v *inputView) Key(a *App, k string) {
 		v.refused = ""
 		v.ed.Key(k)
 	default:
-		v.ed.Key(k) // typing, and left, right, ctrl-u, ctrl-w and the like
+		// Typing, and left, right, ctrl-u, ctrl-w and the like. A single
+		// character the editor won't take is text that would be lost:
+		// refuse it. Other keys it doesn't use (up, tab) are ignored.
+		if !v.ed.Key(k) && utf8.RuneCountInString(k) == 1 {
+			v.refuse(a, "a typed character can't be part of the text")
+		}
 	}
 }
