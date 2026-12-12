@@ -101,6 +101,11 @@ func Run() error {
 	a.host, _ = os.Hostname()
 
 	a.t, err = term.Open()
+	if errors.Is(err, term.ErrInterrupted) {
+		// A quit signal while starting: go quietly. The terminal may not
+		// be reading, so an error printed on it could hang yurt.
+		return nil
+	}
 	if err != nil {
 		return err
 	}
