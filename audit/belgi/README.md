@@ -37,8 +37,8 @@ export GOWORK="$PWD/go.work"
 ### Commands
 
 All of these passed on 2026-12-12 with Go 1.27.5 (linux/amd64), at belgi
-`60c9195`, yurt `b97e60e` plus these notes, and gungen `63e85a0` (whose
-behavior changed through belgi), after the fourth recheck (below).
+`e47e11f`, yurt `1e264a5` plus these notes, and gungen `63e85a0` (whose
+behavior changed through belgi), after the fifth recheck (below).
 
 1. **Tests:**
 
@@ -246,7 +246,7 @@ independently before repair, with the recheck's own scripts
 
 | Finding | Repair | Commits |
 |---|---|---|
-| A `Run` took the terminal from a live third job | `Run` tells apart its own group, the command's group and any other. It takes the terminal back only from the command's group or a group with no process left (a failed `Start`), and never from another live job: it leaves that job the terminal and its settings and waits, stopped, until `fg` gives the terminal back. The same check runs when the command stops and when it resumes. Errors from the steps are returned, and a stopped command is continued even if a step fails. | belgi `60c9195` |
+| A `Run` took the terminal from a live third job | `Run` tells apart its own group, the command's group and any other. It takes the terminal back only from the command's group or a group with no process left (a failed `Start`), and never from another live job: it leaves that job the terminal and its settings and waits, stopped, until `fg` gives the terminal back. The same check runs when the command stops and when it resumes. Errors from the steps are returned, and a stopped command is continued even if a step fails. (Not every error, and not yet before the launch: RECHECK-5, below.) | belgi `60c9195` |
 | B an editor crash left the terminal raw without a controlling terminal | The settings are saved before `Run` checks for job control, and restored after the command on both paths, after a crash or a failed launch too; the command's and the restore's errors are both returned. Only ENOTTY means no job control; any other failure of the check is returned. | belgi `60c9195` |
 | C these notes misdescribed the old second wait | Corrected above. | yurt (this commit) |
 
@@ -278,6 +278,67 @@ Integration after this round, in clean copies of the committed sources:
   name changed, the old parent stops (signal 19) and the new one exits 0.
 - **Standalone:** `go mod verify` passes in both apps; with `GOWORK=off`
   both still fail to build, since they pin belgi v0.1.0.
+
+## The fifth recheck (RECHECK-5.md)
+
+One finding: another job that took the terminal just before the editor
+launched, during `Suspend`'s screen reset, lost it to the editor, and
+its settings became yurt's baseline (yurt then exited with echo off).
+`launch.py` (`recheck-5-tests/`) reproduced it in 3 of 3 trials before
+repair, and passes 3 of 3 after.
+
+The recheck's `experimental.patch` was reviewed, not applied. Its
+`ownBeforeRun` repeated `waitForeground`. On a check failing after the
+reset, it returned an error rather than waiting. It could still save
+another job's settings if the switch fell between the check and the
+read. The repair, in belgi `e47e11f`:
+
+- **`waitForeground` returns errors.** ENOTTY (no job control) counts as
+  no wait; another query failure or a failed stop is returned.
+  `enter`, `Run`, the stop path and the cleanup all use it, so they no
+  longer drop these errors or treat a different group as success.
+- **Before `Suspend`:** `Run` waits until its group has the terminal, so
+  it can't restore its settings over another job's. This matters when
+  SIGTTOU is ignored, as then nothing stops the change.
+- **Before the launch:** `runJob` waits for the terminal, reads the
+  settings to come back to, and checks the foreground again. If another
+  group has it by then, it waits and reads them again. The ENOTTY
+  fallback is unchanged.
+- **Wait errors:** ECHILD (something else reaped the command) is left
+  to `cmd.Wait` to report; EINTR is retried; any other `waitid` error
+  is returned with the command's result.
+
+Errors still ignored on purpose: ESRCH from the continue (the command
+is gone, and the next wait says so), and errors other than ESRCH from
+the liveness probe, which count as alive (EPERM is someone else's live
+group).
+
+New test in belgi's `term/run_test.go`:
+`TestRunWaitsForTerminalBeforeStarting`, as pty child processes, in two
+cases. In the first, with output held, a sibling job takes the
+terminal during the screen reset. In the second, a caller ignoring
+SIGTTOU finds the sibling already in front when it calls `Run`. In
+both, the session must stop. Meanwhile the command must not have
+started, and the sibling must keep the terminal and its exact
+settings. Then the sibling gives the terminal back, and the command
+must run, `Run` succeed, and the settings end exactly as before. Both
+cases fail on belgi `60c9195`.
+
+Integration after this round, in clean copies of the committed sources:
+- **Suites:** vet passed in all three; belgi passed `go test -race
+  -count=5`, yurt and gungen `-race -count=3`.
+- **Harness:** the pty harness passed 80/80 twice, and its self-test
+  12/12.
+- **Supplied tests:** `launch.py` 3/3, `ownership.py` both scenarios,
+  `job_edges.py` all four, `paste_recheck.py` 6/6, `job_recheck.py`
+  100/100. The SIGTTOU and git probes passed under `script`, as did
+  `TestRecheckRepeatedClose`, `TestHandoffPair` and
+  `TestDiscardScaling`.
+- **Standalone:** `go mod verify` passes in both apps; with `GOWORK=off`
+  both still fail to build, since they pin belgi v0.1.0.
+
+Still a limit: checking the foreground group and changing it are two
+system calls; a job that takes the terminal between them can lose it.
 
 ## Remaining limits
 
