@@ -70,6 +70,11 @@ Back.
 .TP
 .BR q " " ctrl\-c
 Quit now.
+.TP
+.B ctrl\-z
+Stop yurt and go back to the shell.
+.B fg
+brings it back.
 .SS Status
 .TP
 .BR l " " enter
@@ -265,6 +270,29 @@ to commit, then
 to push. Press
 .B ctrl\-p
 to push existing commits while reviewing files.
+.SS Prompts
+Passphrases and commit messages.
+.TP
+.BR left " " right
+Move the cursor.
+.TP
+.BR home " " end " " ctrl\-a " " ctrl\-e
+Start, end of the line.
+.TP
+.BR backspace " " delete
+Delete before, under the cursor.
+.TP
+.BR ctrl\-w " " ctrl\-k " " ctrl\-u
+Delete the word before the cursor, to the end, the whole line.
+.TP
+.B enter
+Done.
+.B esc
+cancels.
+.PP
+Pasted text goes in as one line. In the file browser it goes into the
+.B /
+text while you type it, and is dropped otherwise.
 .SH COLORS
 .TP
 .B Diff
