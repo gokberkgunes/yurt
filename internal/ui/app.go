@@ -327,11 +327,9 @@ func (a *App) setSystem() {
 }
 
 func (a *App) sudoAuth() error {
-	return a.t.Suspend(func() error {
-		cmd := exec.Command("sudo", "-v")
-		cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
-		return cmd.Run()
-	})
+	cmd := exec.Command("sudo", "-v")
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
+	return a.t.Run(cmd) // a job of its own, so ctrl-c reaches sudo alone
 }
 
 // enterSystem switches to system mode. Only called on a key press.

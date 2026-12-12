@@ -104,10 +104,8 @@ func (a *App) gitPushReady(previous gitStatus) bool {
 }
 
 func (a *App) runGitInTerminal(args ...string) bool {
-	err := a.t.Suspend(func() error {
-		_, err := gitCheckout(a.st.M.Repo).run(context.Background(), args...)
-		return err
-	})
+	// A job of its own, so ctrl-c reaches git alone.
+	_, err := gitCheckout(a.st.M.Repo).runWith(context.Background(), a.t.Run, args...)
 	a.refreshGit()
 	if err != nil {
 		a.fail(err)

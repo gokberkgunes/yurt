@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -79,6 +80,12 @@ func (repo gitCheckout) exists() (bool, error) {
 }
 
 func (repo gitCheckout) run(ctx context.Context, args ...string) (string, error) {
+	return repo.runWith(ctx, (*exec.Cmd).Run, args...)
+}
+
+// runWith is run, with start running the command: a.t.Run, to run it on
+// the terminal as a job of its own.
+func (repo gitCheckout) runWith(ctx context.Context, start func(*exec.Cmd) error, args ...string) (string, error) {
 	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", string(repo)}, args...)...)
 	cmd.Env = append(os.Environ(), "GIT_NO_LAZY_FETCH=1")
 	switch args[0] {
@@ -91,14 +98,16 @@ func (repo gitCheckout) run(ctx context.Context, args ...string) (string, error)
 		cmd.Env = append(cmd.Env, "GIT_TERMINAL_PROMPT=0", "GIT_ASKPASS=/bin/false", "SSH_ASKPASS_REQUIRE=never")
 		cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	}
-	out, err := cmd.Output()
-	if exit, ok := err.(*exec.ExitError); ok && len(exit.Stderr) > 0 {
-		line, _, _ := strings.Cut(strings.TrimSpace(string(exit.Stderr)), "\n")
+	var out, stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &stderr
+	err := start(cmd)
+	if _, ok := err.(*exec.ExitError); ok && stderr.Len() > 0 {
+		line, _, _ := strings.Cut(strings.TrimSpace(stderr.String()), "\n")
 		err = fmt.Errorf("git %s: %s: %w", args[0], line, err)
 	} else if err != nil {
 		err = fmt.Errorf("git %s: %w", args[0], err)
 	}
-	return string(out), err
+	return out.String(), err
 }
 
 func (repo gitCheckout) upstream(ctx context.Context) (remote, merge string, err error) {

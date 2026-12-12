@@ -180,7 +180,7 @@ func (a *App) editConfig() {
 	}
 	cmd := exec.Command(args[0], append(args[1:], a.cfgPath)...)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
-	if err := a.t.Suspend(cmd.Run); err != nil {
+	if err := a.t.Run(cmd); err != nil { // ctrl-c reaches the editor alone
 		a.fail(errors.New("editor failed"))
 		return
 	}

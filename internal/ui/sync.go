@@ -490,7 +490,7 @@ func (a *App) edit(e state.Entry) ([]byte, bool, error) {
 	args = append(args, lp, rp)
 	cmd := exec.Command(args[0], args[1:]...)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
-	if err := a.t.Suspend(cmd.Run); err != nil {
+	if err := a.t.Run(cmd); err != nil { // ctrl-c reaches the editor alone
 		return nil, false, errors.New("editor failed")
 	}
 	out, err := os.ReadFile(lp)
