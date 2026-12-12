@@ -62,6 +62,10 @@ func Load(path string) (Config, error) {
 	sc := bufio.NewScanner(f)
 	n, inIgnore := 0, false
 	bad := func(what string) error { return fmt.Errorf("bad config line %d: %s", n, what) }
+	bools := map[string]*bool{
+		"trust_mtime": &c.TrustMtime, "hints": &c.Hints, "show_added": &c.ShowAdded,
+		"show_ignored": &c.ShowIgnored, "show_dotfiles": &c.ShowDotfiles,
+	}
 	for sc.Scan() {
 		n++
 		line := strings.TrimSpace(sc.Text())
@@ -95,15 +99,14 @@ func Load(path string) (Config, error) {
 		if !ok {
 			return c, bad(k)
 		}
-		switch k {
-		case "trust_mtime", "hints", "show_added", "show_ignored", "show_dotfiles":
+		if b, ok := bools[k]; ok {
 			if v != "true" && v != "false" {
 				return c, bad(k)
 			}
-			*map[string]*bool{
-				"trust_mtime": &c.TrustMtime, "hints": &c.Hints, "show_added": &c.ShowAdded,
-				"show_ignored": &c.ShowIgnored, "show_dotfiles": &c.ShowDotfiles,
-			}[k] = v == "true"
+			*b = v == "true"
+			continue
+		}
+		switch k {
 		case "trust_mtime_over_mb":
 			mb, err := strconv.Atoi(v)
 			if err != nil || mb < 0 {
