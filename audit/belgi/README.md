@@ -15,8 +15,8 @@ There are two stages, on two branches:
 
 **Not released yet.** The repairs use belgi code newer than v0.1.0
 (`ErrInterrupted`, `EventInvalid`, `Event.Lossy` and others). belgi
-v0.1.0 has not moved, and no new belgi version exists yet: that needs the
-owner's go-ahead. Until then, yurt and gungen on `audit-fixes` build only
+v0.1.0 has not moved. The owner doesn't want versions for belgi; the
+apps will follow belgi's pushed `master` instead. Until it is pushed, yurt and gungen on `audit-fixes` build only
 through a Go workspace that points at the belgi checkout (below). With
 `GOWORK=off` they don't compile. Everything below about `audit-fixes` was
 tested through that workspace.
@@ -37,8 +37,8 @@ export GOWORK="$PWD/go.work"
 ### Commands
 
 All of these passed on 2026-12-11 with Go 1.27.5 (linux/amd64), at belgi
-`8ea936a`, yurt `f9ae952` and gungen `63e85a0`. Later yurt commits only
-change documentation.
+`280b47b`, yurt `812b094` plus these notes, and gungen
+`63e85a0`, after the recheck (below).
 
 1. **Tests:**
 
@@ -60,18 +60,29 @@ change documentation.
    python3 yurt/audit/belgi/pty_check.py --self-test
    ```
 
-   The first gives 37 checks; all pass on `audit-fixes`, in three runs in
+   The first gives 66 checks; all pass on `audit-fixes`, in two runs in
    a row. The checks look at what is drawn (a small screen model replays
    the output) and at the full terminal settings, compared with those
-   saved before yurt started. They also cover a real interactive bash,
-   prompts, the `/` text, paste edge cases, every quit signal, a closed
-   pty, and stalled startup and output. On the `belgi` branch (belgi
-   v0.1.0), 6 fail, matching audit findings H2 (two), H5 and M2.
+   saved before yurt started. They also cover:
+   - a real interactive bash, with an external editor;
+   - prompts, including the hidden cursor, fragmented pastes and typed
+     control characters;
+   - the `/` text, and paste edge cases including a 1.3 s pause;
+   - every quit signal, a closed pty, and stalled startup and output,
+     where a handled quit must exit 0;
+   - Ctrl-Z with output paused, and a resize while stopped.
 
-   `--self-test` shows the checks can fail: a correct stand-in program
-   passes all the generic checks, and nine broken ones, each missing one
-   behavior, and the audit's M7 double each fail the check for what they
-   lack (11 of 11).
+   Each section first checks that its starting point was reached. Two
+   builds fail some of the checks:
+   - **The `belgi` branch** (belgi v0.1.0) fails 15.
+   - **The build the recheck examined** (belgi `8ea936a`, yurt `3ab6da7`)
+     fails 9, covering recheck findings 1, 2, 3, 5 and 6.
+
+   `--self-test` shows the checks can fail. A correct stand-in program
+   passes all the generic checks. Ten broken ones each miss one behavior
+   (one of them exits 7 when its quit finds output blocked), and they
+   and the audit's M7 double each fail the check for what they lack
+   (12 of 12).
 
    The script sets HOME and the XDG folders to a new temporary folder,
    drops EDITOR and VISUAL, and keeps the rest of your environment. The
@@ -105,7 +116,7 @@ change documentation.
 | Finding | Repair | Commits |
 |---|---|---|
 | H1 passphrases silently changed (U+FFFD dropped) | U+FFFD is kept. Bytes that are not UTF-8 arrive as `EventInvalid`, and a paste that lost something is marked `Lossy`. yurt's prompts refuse such input, and a hidden paste that had to be changed, until ctrl-u. | belgi `12f7c80`, yurt `5fdefc7` |
-| H2 paste bytes run as commands | A paste marker split by a delay is still recognized for 2 s. A paste interrupted by a handoff stays a paste and ends `Lossy`. A paste whose end never comes ends after a quiet second. | belgi `15c760a` |
+| H2 paste bytes run as commands | A paste stays open until its end marker, with no timer, and across handoffs (ends `Lossy`). A split start marker is held without sending Escape. See the recheck below. | belgi `15c760a`, `f411461` |
 | H3 editor bounds panic | The cursor and scroll position stay on glyph boundaries; checked before any slicing, and fuzzed. | belgi `cb6a086` |
 | H4 editor freezes on large pastes | `Line` measures only near the cursor: a 64 KiB paste went from 24.1 s and 2.3 GB to 0.56 ms and 1.4 MB. It was fuzzed against the old algorithm. | belgi `20ae7bf` |
 | H5 quit during Open left the TTY raw | Signals are watched before the terminal is touched. A quit during Open cancels it, restores the terminal and returns `ErrInterrupted`, and yurt then exits quietly. | belgi `c7496da`, yurt `04abd8a` |
@@ -144,21 +155,43 @@ exceptions:
   only; yurt keeps running (M1).
 - **Emoji with modifiers or joiners:** documented, not segmented (L2).
 
+## The recheck (RECHECK.md)
+
+A second audit of these branches found eight more problems and one
+residual risk. All eight were confirmed and repaired:
+
+| Finding | Repair | Commits |
+|---|---|---|
+| 1 typed NUL or C1 controls were dropped from a passphrase | belgi reports them as `EventInvalid`. A prompt refuses any typed character the editor won't take; editing keys it doesn't use are still ignored. | belgi `37dee5c`, yurt `2a821f1` |
+| 2 paste text ran as keys after a pause, a late opener, or a stop | A paste ends only at its end marker (the owner's choice: no timer). A start marker of two bytes or more is held until its next byte. After a lone Escape, the rest of a marker still starts a paste at any delay. A partial marker survives a handoff. | belgi `f411461` |
+| 3 a delayed opener sent Escape and closed a prompt | No Escape for a held start marker. | belgi `f411461` |
+| 4 a late closer started a second paste | Gone with the timer: a closer split by a pause just completes. | belgi `f411461` |
+| 5 a real resize back to the same size didn't repaint | A real SIGWINCH always repaints. Only Stop's resume notice skips a repeat repaint. | belgi `e50395e` |
+| 6 Ctrl-Z with output blocked ended the session | Only a failed restore of the settings stops a handoff, and the session then stays usable. The screen reset is best effort. | belgi `86e468a` |
+| 7 a valid U+FFFD was shown as `?` | `Clean` keeps valid U+FFFD, and only malformed bytes become `?`. | belgi `5efd630` |
+| 8 the harness's exit and setup checks were weak | Handled quits must exit 0. Setup is checked. There is a forced-exit check, and new checks for all of the above. | yurt `812b094` |
+| R1 the emergency reset after a half-written frame | Tested with a frame holding the lock past the wait: CAN follows the half sequence. Documented as best effort. | belgi `280b47b` |
+
 ## Remaining limits
 
-- **Alt+[:** after `\e[` the next byte can wait up to 2 s for the rest of
-  a possible paste marker; the next key ends the wait.
-- **Late paste payload:** a paste payload that arrives more than a second
-  after its last bytes, or after a resume, can still be split. The late
-  part then arrives as keys.
+- **Lone Escape:** a lone Escape can't be told from the Esc key, so it
+  arrives after 35 ms. If a paste's start marker was split right after
+  it, that Escape still reaches the app (a prompt would close), but the
+  rest is still a paste and never runs as keys.
+- **Alt+[** comes out only with the next key, because `\e[` may be the
+  start of a paste marker.
+- **A terminal that never sends a paste's end marker** leaves the app
+  waiting, with keys going into the paste. Quit signals still end it.
 - **Editor limit:** a key typed past `Editor.Limit` is dropped without a
   report. yurt doesn't set a limit.
 - **Emergency display reset:** when the terminal can't take output at
-  all, the reset is best effort. Restoring its settings does not depend
-  on it.
+  all, the reset is best effort. A terminal that ignores CAN may show a
+  stray character after a forced exit. Restoring its settings does not
+  depend on any of this.
 - **Passphrases in memory:** a passphrase stays in memory until the
-  prompt closes, and is not erased afterwards; Go gives no way to
-  guarantee that.
+  prompt closes, and is not erased afterwards.
+- **Not released:** yurt and gungen pin belgi v0.1.0, and build with
+  these fixes only through the workspace (see the top).
 
 ## The original move, as first written (stage `belgi`)
 
