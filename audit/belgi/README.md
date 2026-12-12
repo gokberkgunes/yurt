@@ -36,9 +36,9 @@ export GOWORK="$PWD/go.work"
 
 ### Commands
 
-All of these passed on 2026-12-11 with Go 1.27.5 (linux/amd64), at belgi
-`d13fde3`, yurt `2b4ec88` plus these notes, and gungen `63e85a0` (whose
-behavior changed through belgi), after the third recheck (below).
+All of these passed on 2026-12-12 with Go 1.27.5 (linux/amd64), at belgi
+`60c9195`, yurt `b97e60e` plus these notes, and gungen `63e85a0` (whose
+behavior changed through belgi), after the fourth recheck (below).
 
 1. **Tests:**
 
@@ -202,8 +202,8 @@ independently before repair, with the recheck's own tests
 
 | Finding | Repair | Commits |
 |---|---|---|
-| 1 a failed editor launch stopped yurt | `Run` notes which group owns the terminal before the launch and gives it back on every path, a failed `Start` included; launch and recovery errors are both returned. It only ever restores the group that had the terminal before, so it can't take it from an unrelated job. | belgi `5d646e9` |
-| 2 an editor dying in raw mode left the terminal raw after yurt | `Run` saves the settings before the program starts and restores them once it ends, before the session re-enters raw mode. On ctrl-z the program's own settings are kept for `fg`, and the shell gets the saved ones meanwhile. | belgi `5d646e9` |
+| 1 a failed editor launch stopped yurt | `Run` notes which group owns the terminal before the launch and gives it back on every path, a failed `Start` included; launch and recovery errors are both returned. (This round's claim that it can't take the terminal from an unrelated job was wrong: RECHECK-4 A, below.) | belgi `5d646e9` |
+| 2 an editor dying in raw mode left the terminal raw after yurt | `Run` saves the settings before the program starts and restores them once it ends, before the session re-enters raw mode. On ctrl-z the program's own settings are kept for `fg`, and the shell gets the saved ones meanwhile. (Not yet without a controlling terminal: RECHECK-4 B, below.) | belgi `5d646e9` |
 | 3 the loss mark went to the wrong paste | Completed pastes are queued with their own `Lossy`; only the paste open across the handoff is marked. | belgi `f60c8fb` |
 | 4 `DiscardInput` rescanned and copied a large paste | One pass: paste text leaves the input buffer as it arrives, capped at 64 KiB. For a 2 MiB paste, allocations fell from 840 MiB to 2 MiB, and nothing is left in the buffer. At most 16 completed pastes wait; beyond that, the last kept one is marked `Lossy`. | belgi `f60c8fb` |
 | 5 `Run` broke an app's SIGTTOU subscription | SIGTTOU is blocked on the calling thread only, around the foreground ioctl, and the mask and ioctl results are checked. | belgi `5d646e9` |
@@ -219,12 +219,14 @@ yurt. Each failed before its fix. The recheck's pty-only probes
 `script`.
 
 Unconfirmed risks:
-- **The two waits in `Run`:** the second wait now doesn't block, so it
-  can't wait on a stop that a continue from elsewhere has already ended
-  (a blocking wait for a stop never returns once the child exits). A
-  test of a stop continued by another process passes (belgi `d13fde3`),
-  but it can't force the continue between the two waits: the old code
-  passes it too. So this rests on reading the code.
+- **The two waits in `Run`:** the second wait now doesn't block, so a
+  stop that a continue from elsewhere has already ended can't hold it
+  up. (This said a blocking wait for a stop never returns once the child
+  exits. That was wrong: RECHECK-4 C found it returns ECHILD at once
+  there. A child continued and still alive is what a blocking wait would
+  wait on.) A test of a stop continued by another process passes (belgi
+  `d13fde3`), but it can't force the continue between the two waits:
+  the old code passes it too. RECHECK-4 C added the forced test.
 - **The group test** now checks its parse and the group numbers before
   sending any signal, and checks the kill's result (belgi `56bd41c`).
 
@@ -234,6 +236,48 @@ Integration after this round:
 - **Harness:** the pty harness passed 80/80, and its self-test 12/12.
 - **Supplied tests:** `paste_recheck.py` passed 6/6, `job_recheck.py`
   100/100, and `job_edges.py` all four editor scenarios.
+
+## The fourth recheck (RECHECK-4.md)
+
+Two findings and a correction to these notes. All three reproduced
+independently before repair, with the recheck's own scripts
+(`recheck-4-tests/`): `ownership.py` failed both scenarios, and
+`wait_interleave.py` stopped the old parent with signal 19.
+
+| Finding | Repair | Commits |
+|---|---|---|
+| A `Run` took the terminal from a live third job | `Run` tells apart its own group, the command's group and any other. It takes the terminal back only from the command's group or a group with no process left (a failed `Start`), and never from another live job: it leaves that job the terminal and its settings and waits, stopped, until `fg` gives the terminal back. The same check runs when the command stops and when it resumes. Errors from the steps are returned, and a stopped command is continued even if a step fails. | belgi `60c9195` |
+| B an editor crash left the terminal raw without a controlling terminal | The settings are saved before `Run` checks for job control, and restored after the command on both paths, after a crash or a failed launch too; the command's and the restore's errors are both returned. Only ENOTTY means no job control; any other failure of the check is returned. | belgi `60c9195` |
+| C these notes misdescribed the old second wait | Corrected above. | yurt (this commit) |
+
+New tests in belgi's `term/run_test.go`, as pty child processes:
+`TestRunLeavesTerminalToAnotherJob` (a sibling job takes the terminal
+and makes it raw; the command exits, or stops; the job keeps the
+terminal and its settings while the session waits, stopped; then it
+gives the terminal back, and the session finishes with the settings
+from before), `TestRunRestoresSettingsWithoutControllingTerminal`
+(crash in raw mode, success, failed launch) and
+`TestRunStopThatVanished` (a test hook continues the command and waits
+for its exit between the two waits; any stop of the session fails the
+test). The first two fail on belgi `d13fde3`; the third fails on
+`d99bcad`, whose blocking wait stops the session, and passes on
+`d13fde3`.
+
+Still a limit: checking the foreground group and changing it are two
+system calls. A job that takes the terminal between them can lose it.
+
+Integration after this round, in clean copies of the committed sources:
+- **Suites:** vet passed in all three; belgi passed `go test -race
+  -count=5`, yurt and gungen `-race -count=3`.
+- **Harness:** the pty harness passed 80/80 twice, and its self-test
+  12/12.
+- **Supplied tests:** `ownership.py` both scenarios, `job_edges.py` all
+  four, `paste_recheck.py` 6/6, `job_recheck.py` 100/100, and the SIGTTOU
+  and git probes under `script`. `wait_interleave.py` patches in code
+  that names `Run`'s child `pid`, renamed `child` here: with that one
+  name changed, the old parent stops (signal 19) and the new one exits 0.
+- **Standalone:** `go mod verify` passes in both apps; with `GOWORK=off`
+  both still fail to build, since they pin belgi v0.1.0.
 
 ## Remaining limits
 
