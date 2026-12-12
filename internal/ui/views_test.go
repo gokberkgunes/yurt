@@ -182,30 +182,6 @@ func TestInputViewEditsAndPlacesCursor(t *testing.T) {
 	}
 }
 
-// A hidden prompt shows nothing, and its cursor doesn't move, so the
-// passphrase length doesn't show either.
-func TestHiddenInputShowsNothing(t *testing.T) {
-	a := &App{st: &state.Store{}}
-	v := &inputView{label: "Passphrase", hidden: true, done: func(string) {}}
-	lines := v.Draw(a, 40, 10)
-	_, before, _ := v.TextCursor()
-	v.Paste(a, "secret\n", false)
-	lines = v.Draw(a, 40, 10)
-	if _, after, _ := v.TextCursor(); after != before {
-		t.Fatalf("cursor moved from %d to %d", before, after)
-	}
-	for _, l := range lines {
-		for _, s := range l {
-			if strings.Contains(s.Text, "secret") || strings.Contains(s.Text, "*") {
-				t.Fatalf("hidden text shown: %q", s.Text)
-			}
-		}
-	}
-	if v.ed.Text() != "secret" {
-		t.Fatalf("a pasted line break should be dropped, got %q", v.ed.Text())
-	}
-}
-
 // Paste goes into the / query while typing it, and is dropped otherwise,
 // so pasted text never runs as commands.
 func TestBrowserPaste(t *testing.T) {
@@ -213,12 +189,21 @@ func TestBrowserPaste(t *testing.T) {
 	a := &App{st: &state.Store{M: paths.Mapper{Home: home}, Ignore: paths.NewIgnore(nil)}}
 	v := &browserView{root: home, filter: true}
 	v.open(a, home, "")
-	v.Paste(a, "dd", false)
+	a.push(&menuView{})
+	a.push(v)
+	a.say("dotfiles shown")
+	a.paste("dd", false)
+	if a.msg != "dotfiles shown" {
+		t.Fatalf("ignored paste changed message to %q", a.msg)
+	}
 	if v.query != "" || v.typing {
 		t.Fatalf("paste outside typing changed the query to %q", v.query)
 	}
 	v.typing = true
-	v.Paste(a, "a b\tc\n", false)
+	a.paste("a b\tc\n", false)
+	if a.msg != "/a b c" {
+		t.Fatalf("message after paste: %q", a.msg)
+	}
 	if v.query != "a b c" {
 		t.Fatalf("query = %q", v.query)
 	}
@@ -231,7 +216,7 @@ func typeKeys(a *App, keys ...string) {
 	}
 }
 
-// H1: a valid U+FFFD is part of the passphrase. "x�y" and "xy"
+// A valid U+FFFD is part of the passphrase. "x�y" and "xy"
 // must not confirm each other. No key is written: askNew only calls back.
 func TestNewPassphraseKeepsReplacementCharacter(t *testing.T) {
 	a := &App{st: &state.Store{}}
@@ -249,30 +234,31 @@ func TestNewPassphraseKeepsReplacementCharacter(t *testing.T) {
 	}
 }
 
-// H1: input that lost something on its way in, malformed bytes or a cut
+// Input that lost something on its way in, malformed bytes or a cut
 // paste, is refused until ctrl-u clears the line, in every prompt. A
 // hidden prompt also refuses a paste it would have to change.
 func TestPromptRefusesChangedInput(t *testing.T) {
 	for _, c := range []struct {
-		name   string
-		hidden bool
-		input  func(a *App, v *inputView)
-		refuse bool
+		name    string
+		hidden  bool
+		input   func(a *App, v *inputView)
+		refuse  bool
+		message string
 	}{
-		{"malformed typed bytes", false, func(a *App, v *inputView) { v.Invalid(a); typeKeys(a, "a") }, true},
-		{"malformed typed bytes, hidden", true, func(a *App, v *inputView) { typeKeys(a, "a"); v.Invalid(a) }, true},
-		{"lossy paste", false, func(a *App, v *inputView) { v.Paste(a, "ab", true) }, true},
-		{"lossy paste, hidden", true, func(a *App, v *inputView) { v.Paste(a, "ab", true) }, true},
-		{"tab in a hidden paste", true, func(a *App, v *inputView) { v.Paste(a, "a\tb", false) }, true},
-		{"line break inside a hidden paste", true, func(a *App, v *inputView) { v.Paste(a, "a\nb", false) }, true},
-		{"tab in a visible paste becomes a space", false, func(a *App, v *inputView) { v.Paste(a, "a\tb", false) }, false},
-		{"trailing line break, hidden", true, func(a *App, v *inputView) { v.Paste(a, "ab\r\n", false) }, false},
-		{"U+FFFD, hidden", true, func(a *App, v *inputView) { v.Paste(a, "a\ufffdb", false) }, false},
-		// RECHECK 1: a typed character the editor won't take is refused,
+		{"malformed typed bytes", false, func(a *App, v *inputView) { v.Invalid(a); typeKeys(a, "a") }, true, ""},
+		{"malformed typed bytes, hidden", true, func(a *App, v *inputView) { typeKeys(a, "a"); v.Invalid(a) }, true, "the terminal sent something that can't be typed here. ctrl-u clears the line"},
+		{"lossy paste", false, func(a *App, v *inputView) { v.Paste(a, "ab", true) }, true, ""},
+		{"lossy paste, hidden", true, func(a *App, v *inputView) { v.Paste(a, "ab", true) }, true, "the paste may be incomplete. ctrl-u clears the line"},
+		{"tab in a hidden paste", true, func(a *App, v *inputView) { v.Paste(a, "a\tb", false) }, true, ""},
+		{"line break inside a hidden paste", true, func(a *App, v *inputView) { v.Paste(a, "a\nb", false) }, true, ""},
+		{"tab in a visible paste becomes a space", false, func(a *App, v *inputView) { v.Paste(a, "a\tb", false) }, false, ""},
+		{"trailing line break, hidden", true, func(a *App, v *inputView) { v.Paste(a, "ab\r\n", false) }, false, ""},
+		{"U+FFFD, hidden", true, func(a *App, v *inputView) { v.Paste(a, "a\ufffdb", false) }, false, ""},
+		// A typed character the editor won't take is refused,
 		// not dropped; an editing key it doesn't use is just ignored.
-		{"typed C1 control, hidden", true, func(a *App, v *inputView) { typeKeys(a, "x", "\u0085", "y") }, true},
-		{"typed NUL arrives as invalid", true, func(a *App, v *inputView) { typeKeys(a, "x"); v.Invalid(a); typeKeys(a, "y") }, true},
-		{"an unused editing key", true, func(a *App, v *inputView) { typeKeys(a, "a", "up", "tab", "b") }, false},
+		{"typed C1 control, hidden", true, func(a *App, v *inputView) { typeKeys(a, "x", "\u0085", "y") }, true, ""},
+		{"typed NUL arrives as invalid", true, func(a *App, v *inputView) { typeKeys(a, "x"); v.Invalid(a); typeKeys(a, "y") }, true, ""},
+		{"an unused editing key", true, func(a *App, v *inputView) { typeKeys(a, "a", "up", "tab", "b") }, false, ""},
 	} {
 		a := &App{st: &state.Store{}}
 		a.push(&menuView{})
@@ -280,6 +266,9 @@ func TestPromptRefusesChangedInput(t *testing.T) {
 		v := &inputView{label: "P", hidden: c.hidden, done: func(s string) { got = append(got, s) }}
 		a.push(v)
 		c.input(a, v)
+		if c.message != "" && a.msg != c.message {
+			t.Fatalf("%s: %q", c.name, a.msg)
+		}
 		typeKeys(a, "enter")
 		if refused := len(got) == 0; refused != c.refuse {
 			t.Errorf("%s: refused %v, want %v (got %q, msg %q)", c.name, refused, c.refuse, got, a.msg)
@@ -302,7 +291,7 @@ func TestPromptRefusesChangedInput(t *testing.T) {
 	}
 }
 
-// H1: a passphrase typed through the prompt unlocks a key made with the
+// A passphrase typed through the prompt unlocks a key made with the
 // same characters, U+FFFD included. A throwaway key in a temp folder.
 func TestPromptPassphraseUnlocksKey(t *testing.T) {
 	keyPath := filepath.Join(t.TempDir(), "key.age")
@@ -323,9 +312,8 @@ func TestPromptPassphraseUnlocksKey(t *testing.T) {
 	}
 }
 
-// M6: a hidden prompt's whole frame and cursor are the same whatever the
-// secret, at every size: nothing about it reaches the screen. The secrets
-// include the H3 case, a mark before a base, which used to panic.
+// A hidden prompt's whole frame and cursor are the same whatever the
+// secret, at every size, including a combining mark before a base.
 func TestHiddenFramesIgnoreTheSecret(t *testing.T) {
 	secrets := []string{"", "a", "short", "日本語のパス", strings.Repeat("long", 200), "́"}
 	for _, size := range [][2]int{{20, 6}, {40, 10}, {8, 3}, {6, 3}, {100, 30}} {
@@ -337,8 +325,13 @@ func TestHiddenFramesIgnoreTheSecret(t *testing.T) {
 			v := &inputView{label: "New passphrase", hidden: true, done: func(string) {}}
 			a.push(&menuView{})
 			a.push(v)
-			v.Paste(a, secret, false)
-			typeKeys(a, "ctrl-a", "a") // the H3 sequence
+			v.Paste(a, secret+"\r\n", false)
+			if v.ed.Text() != secret {
+				t.Fatalf("paste changed secret %d", i)
+			}
+			if i != 0 {
+				typeKeys(a, "ctrl-a", "a")
+			}
 			lines := v.Draw(a, size[0], size[1])
 			row, col, ok := v.TextCursor()
 			if i == 0 {
@@ -349,73 +342,5 @@ func TestHiddenFramesIgnoreTheSecret(t *testing.T) {
 				t.Errorf("size %v: secret %d changed the frame or cursor (%d,%d,%v vs %d,%d,%v)", size, i, row, col, ok, wantRow, wantCol, wantOK)
 			}
 		}
-	}
-}
-
-// L3: a paste the view refuses changes nothing, not even the message on
-// the bottom line. One it takes shows its own message.
-func TestRefusedPasteKeepsMessage(t *testing.T) {
-	home := t.TempDir()
-	a := &App{st: &state.Store{M: paths.Mapper{Home: home}, Ignore: paths.NewIgnore(nil)}}
-	v := &browserView{root: home, filter: true}
-	v.open(a, home, "")
-	a.push(&menuView{})
-	a.push(v)
-	a.say("dotfiles shown")
-	a.paste("q", false)
-	if a.msg != "dotfiles shown" {
-		t.Fatalf("a refused paste changed the message to %q", a.msg)
-	}
-	v.typing = true
-	a.paste("abc", false)
-	if a.msg != "/abc" {
-		t.Fatalf("an accepted paste shows %q, want /abc", a.msg)
-	}
-}
-
-// RECHECK-2 E: typed input that isn't text gets a message that is true
-// for every kind (bad UTF-8, NUL, C1), shows nothing of the secret, keeps
-// the prompt open, and ctrl-u recovers.
-func TestInvalidInputMessage(t *testing.T) {
-	a := &App{st: &state.Store{}}
-	a.push(&menuView{})
-	var got []string
-	v := &inputView{label: "New passphrase", hidden: true, done: func(s string) { got = append(got, s) }}
-	a.push(v)
-	typeKeys(a, "s", "e", "c")
-	v.Invalid(a)
-	if strings.Contains(a.msg, "UTF-8") || strings.Contains(a.msg, "sec") || !strings.Contains(a.msg, "ctrl-u") {
-		t.Fatalf("message %q", a.msg)
-	}
-	typeKeys(a, "enter")
-	if len(got) != 0 || a.top() != v {
-		t.Fatalf("refused input was submitted (%q) or the prompt closed", got)
-	}
-	typeKeys(a, "ctrl-u", "o", "k", "enter")
-	if len(got) != 1 || got[0] != "ok" {
-		t.Fatalf("after ctrl-u: %q", got)
-	}
-}
-
-// RECHECK-3 7: a paste marked lossy may only have crossed a handoff, with
-// every byte valid ASCII. The message must not blame the bytes; it shows
-// nothing of the secret, enter is refused, and ctrl-u recovers.
-func TestLossyPasteMessage(t *testing.T) {
-	a := &App{st: &state.Store{}}
-	a.push(&menuView{})
-	var got []string
-	v := &inputView{label: "New passphrase", hidden: true, done: func(s string) { got = append(got, s) }}
-	a.push(v)
-	v.Paste(a, "abcd", true)
-	if a.msg != "the paste may be incomplete. ctrl-u clears the line" {
-		t.Fatalf("message %q", a.msg)
-	}
-	typeKeys(a, "enter")
-	if len(got) != 0 || a.top() != v || strings.Contains(a.msg, "abcd") {
-		t.Fatalf("submitted %q, or the prompt closed, or the message shows the paste: %q", got, a.msg)
-	}
-	typeKeys(a, "ctrl-u", "o", "k", "enter")
-	if len(got) != 1 || got[0] != "ok" {
-		t.Fatalf("after ctrl-u: %q", got)
 	}
 }

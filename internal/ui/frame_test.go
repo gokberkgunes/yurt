@@ -50,30 +50,7 @@ func TestSpreadKeepsLeft(t *testing.T) {
 	}
 }
 
-// Diff rows wrap by cells, not runes, so wide text stays inside w.
-func TestWrapWideCharacters(t *testing.T) {
-	mark := term.Seg{Text: "+ "}
-	line := term.Line{mark, {Text: "日本語の文章がとても長い行です"}}
-	// From 4: at 3, a two-cell character can't fit next to the indent.
-	for w := 4; w <= 12; w++ {
-		for i, l := range wrap([]term.Line{line}, w) {
-			if got := belgi.Width(l); got > w {
-				t.Errorf("width %d: row %d is %d cells: %v", w, i, got, l)
-			}
-		}
-	}
-	var all strings.Builder
-	for _, l := range wrap([]term.Line{line}, 7) {
-		for _, s := range l[1:] {
-			all.WriteString(s.Text)
-		}
-	}
-	if all.String() != line[1].Text {
-		t.Errorf("wrapping lost text: %q", all.String())
-	}
-}
-
-// M5: a diff in a short terminal must not panic, however small, with any
+// A diff in a short terminal must not panic, however small, with any
 // saved scroll position, and must show the body again at a normal size.
 func TestDiffViewAnySize(t *testing.T) {
 	a := &App{st: &state.Store{M: paths.Mapper{Home: "/home/u"}}}
@@ -99,11 +76,12 @@ func TestDiffViewAnySize(t *testing.T) {
 	}
 }
 
-// L1: at width 3 a wide character doesn't fit after the two-cell mark.
+// At width 3 a wide character doesn't fit after the two-cell mark.
 // It goes to the next row, whose indent shrinks to fit it; no row is too
 // wide, and no text is lost.
-func TestWrapNarrowKeepsWideText(t *testing.T) {
+func TestWrapKeepsWideText(t *testing.T) {
 	cases := []term.Line{
+		{{Text: "+ "}, {Text: "日本語の文章がとても長い行です"}},
 		{{Text: "+ "}, {Text: "界"}},
 		{{Text: "+ "}, {Text: "a界b"}, {Text: "", St: sBold}, {Text: "é界️", St: sBold}},
 		{{Text: "- "}, {Text: "日本語"}},
@@ -113,7 +91,7 @@ func TestWrapNarrowKeepsWideText(t *testing.T) {
 		for _, s := range line[1:] {
 			want.WriteString(s.Text)
 		}
-		for w := 3; w <= 8; w++ {
+		for w := 3; w <= 12; w++ {
 			var got strings.Builder
 			for i, row := range wrap([]term.Line{line}, w) {
 				if belgi.Width(row) > w {
@@ -136,7 +114,7 @@ func TestWrapNarrowKeepsWideText(t *testing.T) {
 	}
 }
 
-// BenchmarkWrapLong is R5: one unbroken segment of 32 to 128 KiB.
+// BenchmarkWrapLong wraps one unbroken segment of 32 to 128 KiB.
 func BenchmarkWrapLong(b *testing.B) {
 	for _, kib := range []int{32, 64, 128} {
 		line := term.Line{{Text: "+ "}, {Text: strings.Repeat("x", kib<<10)}}
