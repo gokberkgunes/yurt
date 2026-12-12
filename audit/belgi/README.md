@@ -37,8 +37,8 @@ export GOWORK="$PWD/go.work"
 ### Commands
 
 All of these passed on 2026-12-11 with Go 1.27.5 (linux/amd64), at belgi
-`d99bcad`, yurt `ee686db` plus these notes, and gungen `63e85a0` (whose
-behavior changed through belgi), after the second recheck (below).
+`d13fde3`, yurt `2b4ec88` plus these notes, and gungen `63e85a0` (whose
+behavior changed through belgi), after the third recheck (below).
 
 1. **Tests:**
 
@@ -193,6 +193,47 @@ and passing them after:
 
 The owner's decision stands: a paste waits for its end marker, with no
 timer, also in a handoff and a discard.
+
+## The third recheck (RECHECK-3.md)
+
+Eight more findings and two unconfirmed risks. All eight reproduced
+independently before repair, with the recheck's own tests
+(`recheck-3-tests/`), and pass them after:
+
+| Finding | Repair | Commits |
+|---|---|---|
+| 1 a failed editor launch stopped yurt | `Run` notes which group owns the terminal before the launch and gives it back on every path, a failed `Start` included; launch and recovery errors are both returned. It only ever restores the group that had the terminal before, so it can't take it from an unrelated job. | belgi `5d646e9` |
+| 2 an editor dying in raw mode left the terminal raw after yurt | `Run` saves the settings before the program starts and restores them once it ends, before the session re-enters raw mode. On ctrl-z the program's own settings are kept for `fg`, and the shell gets the saved ones meanwhile. | belgi `5d646e9` |
+| 3 the loss mark went to the wrong paste | Completed pastes are queued with their own `Lossy`; only the paste open across the handoff is marked. | belgi `f60c8fb` |
+| 4 `DiscardInput` rescanned and copied a large paste | One pass: paste text leaves the input buffer as it arrives, capped at 64 KiB. For a 2 MiB paste, allocations fell from 840 MiB to 2 MiB, and nothing is left in the buffer. At most 16 completed pastes wait; beyond that, the last kept one is marked `Lossy`. | belgi `f60c8fb` |
+| 5 `Run` broke an app's SIGTTOU subscription | SIGTTOU is blocked on the calling thread only, around the foreground ioctl, and the mask and ioctl results are checked. | belgi `5d646e9` |
+| 6 interactive git errors lost their diagnostic | `errors.As` finds the exit error through `Run`'s wrapping, the chain is kept with `%w`, and at most 4 KiB of stderr is kept. | yurt `80f8133` |
+| 7 an interrupted paste blamed its bytes | "the paste may be incomplete. ctrl-u clears the line". This keeps yurt's lowercase message style, rather than the recheck's exact wording. | yurt `2b4ec88` |
+| 8 the README's first editor example used `Suspend(cmd.Run)` | It uses `Run`. | belgi `56bd41c` |
+
+New tests: `term/run_test.go` (1, 2, 5, as pty child processes) and
+`term/paste_test.go` (3, 4, the 16-paste bound) in belgi, and
+`TestGitDiagnosticSurvivesWrapping` and `TestLossyPasteMessage` in
+yurt. Each failed before its fix. The recheck's pty-only probes
+(`notify_probe_test.go`, `git_probe_test.go`) also pass under
+`script`.
+
+Unconfirmed risks:
+- **The two waits in `Run`:** the second wait now doesn't block, so it
+  can't wait on a stop that a continue from elsewhere has already ended
+  (a blocking wait for a stop never returns once the child exits). A
+  test of a stop continued by another process passes (belgi `d13fde3`),
+  but it can't force the continue between the two waits: the old code
+  passes it too. So this rests on reading the code.
+- **The group test** now checks its parse and the group numbers before
+  sending any signal, and checks the kill's result (belgi `56bd41c`).
+
+Integration after this round:
+- **Suites:** belgi passed `go test -race -count=3`; yurt and gungen
+  passed `-race`; vet passed in all three.
+- **Harness:** the pty harness passed 80/80, and its self-test 12/12.
+- **Supplied tests:** `paste_recheck.py` passed 6/6, `job_recheck.py`
+  100/100, and `job_edges.py` all four editor scenarios.
 
 ## Remaining limits
 
