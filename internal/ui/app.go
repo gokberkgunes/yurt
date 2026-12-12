@@ -150,6 +150,9 @@ func Run() error {
 			a.t.HideCursor()
 		}
 		if _, err := a.t.Draw(lines, a.bg); err != nil {
+			if errors.Is(err, term.ErrInterrupted) {
+				return nil // a quit signal, and the terminal stopped reading
+			}
 			return err
 		}
 
