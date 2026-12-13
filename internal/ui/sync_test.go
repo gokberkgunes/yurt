@@ -14,6 +14,20 @@ import (
 	"yurt/internal/state"
 )
 
+// TestMain keeps the tests' synced copies and template copies out of the
+// user's state and cache folders.
+func TestMain(m *testing.M) {
+	dir, err := os.MkdirTemp("", "yurt-ui-test-")
+	if err != nil {
+		panic(err)
+	}
+	os.Setenv("XDG_STATE_HOME", filepath.Join(dir, "state"))
+	os.Setenv("XDG_CACHE_HOME", filepath.Join(dir, "cache"))
+	code := m.Run()
+	os.RemoveAll(dir)
+	os.Exit(code)
+}
+
 // show writes lines as text: a colored background is [..], plain red or
 // green is left as is.
 func show(lines []term.Line) string {
@@ -90,5 +104,45 @@ func TestSyncLockedAsksOnce(t *testing.T) {
 	a.top().Key(a, "enter")
 	if in, ok := a.top().(*inputView); !ok || in.label != "Passphrase" {
 		t.Fatalf("enter should unlock, got %#v", a.top())
+	}
+}
+
+// Both computers changed the file on different lines: sync shows it as
+// both changed, and m writes the merge to both sides.
+func TestSyncMergesBothChanges(t *testing.T) {
+	home, cfg := t.TempDir(), t.TempDir()
+	repo := filepath.Join(home, "repo")
+	a := &App{
+		st:      &state.Store{M: paths.Mapper{Home: home, Repo: repo}, L: &fsx.Local{}},
+		cfgPath: filepath.Join(cfg, "yurt.conf"),
+		views:   []View{&menuView{}},
+	}
+	a.conf()
+	if !strings.HasPrefix(a.st.SyncedDir, os.Getenv("XDG_STATE_HOME")) {
+		t.Fatalf("synced copies go to %q", a.st.SyncedDir)
+	}
+	local := filepath.Join(home, ".zshrc")
+	if err := os.WriteFile(local, []byte("a\nb\nc\nd\ne\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.st.Add(local, false, nil); err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(filepath.Join(repo, "zshrc.dot"), []byte("a\nb\nc\nd\nE\n"), 0o600)
+	os.WriteFile(local, []byte("A\nb\nc\nd\ne\n"), 0o600)
+
+	a.sync()
+	v, ok := a.top().(*diffView)
+	if !ok || v.e.Status != state.Merged || !strings.HasPrefix(strings.Join(v.Hints(a), " "), "m: merge both") {
+		t.Fatalf("want the file shown as both changed, got %#v", a.top())
+	}
+	v.sync.key(a, v.e, "m")
+	for _, p := range []string{local, filepath.Join(repo, "zshrc.dot")} {
+		if b, _ := os.ReadFile(p); string(b) != "A\nb\nc\nd\nE\n" {
+			t.Fatalf("%s = %q", p, b)
+		}
+	}
+	if a.msg != "synced 1" {
+		t.Fatalf("summary = %q", a.msg)
 	}
 }

@@ -84,6 +84,10 @@ var statuses = []struct {
 	st    term.Style
 }{
 	{state.Missing, "missing", sRed},
+	{state.Conflict, "conflict", sRed},
+	{state.Merged, "both changed", sYellow},
+	{state.LocalChanged, "changed here", sGreen},
+	{state.RepoChanged, "repo changed", sRed},
 	{state.LocalNewer, "local newer", sGreen},
 	{state.RepoNewer, "repo newer", sRed},
 	{state.Differ, "differ", sYellow},
@@ -408,6 +412,7 @@ func (v *listView) Key(a *App, k string) {
 
 var diffable = map[state.Status]struct{}{
 	state.LocalNewer: {}, state.RepoNewer: {}, state.Differ: {},
+	state.LocalChanged: {}, state.RepoChanged: {}, state.Merged: {}, state.Conflict: {},
 }
 
 func (a *App) openDiff(e state.Entry) {

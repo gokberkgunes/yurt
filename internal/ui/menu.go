@@ -118,7 +118,8 @@ func syncPreview(a *App, rows int) []term.Line {
 			continue
 		}
 		switch e.Status {
-		case state.LocalNewer, state.RepoNewer, state.Differ, state.Missing:
+		case state.LocalNewer, state.RepoNewer, state.Differ, state.Missing,
+			state.LocalChanged, state.RepoChanged, state.Merged, state.Conflict:
 			label, st := statusLabel(e.Status)
 			out = append(out, term.Line{{Text: fmt.Sprintf(" %-12s", label), St: st}, {Text: a.st.M.Short(e.Local), St: term.Plain}})
 		}

@@ -2,6 +2,7 @@ package ui
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -11,6 +12,7 @@ import (
 	"github.com/gokberkgunes/belgi/term"
 
 	"yurt/internal/diff"
+	"yurt/internal/merge"
 	"yurt/internal/state"
 )
 
@@ -248,6 +250,12 @@ func (v *diffView) Hints(a *App) []string {
 	if v.e.Status == state.Missing {
 		return []string{"r: restore", "R: restore all missing", "d: delete from repo", "n: skip", "esc: stop"}
 	}
+	switch v.e.Status {
+	case state.Merged:
+		return []string{"m: merge both", "l: keep local", "r: keep repo", "e: edit", "n: skip", "esc: stop"}
+	case state.Conflict:
+		return []string{"m: merge, then fix the marked lines", "l: keep local", "r: keep repo", "e: edit", "n: skip", "esc: stop"}
+	}
 	return []string{"l: keep local", "r: keep repo", "e: edit", "n: skip", "esc: stop"}
 }
 
@@ -320,7 +328,8 @@ func (a *App) reviewSync() {
 		switch e.Status {
 		case state.Locked:
 			locked = append(locked, a.st.M.Short(e.Local))
-		case state.LocalNewer, state.RepoNewer, state.Differ, state.Missing:
+		case state.LocalNewer, state.RepoNewer, state.Differ, state.Missing,
+			state.LocalChanged, state.RepoChanged, state.Merged, state.Conflict:
 			queue = append(queue, e)
 		}
 	}
@@ -441,6 +450,19 @@ func (r *syncRun) key(a *App, e state.Entry, k string) {
 			return
 		}
 		r.do(a.st.UseBoth(e, data))
+	case "m":
+		if e.Status != state.Merged && e.Status != state.Conflict {
+			return
+		}
+		data, done, err := a.merge(e)
+		if err != nil {
+			a.fail(err)
+			return
+		}
+		if !done {
+			return
+		}
+		r.do(a.st.UseBoth(e, data))
 	case "n":
 	case "h", "esc":
 		a.pop()
@@ -452,6 +474,46 @@ func (r *syncRun) key(a *App, e state.Entry, k string) {
 	r.next(a)
 }
 
+// merge joins both sides with the synced copy. Where both changed the
+// same lines, the merged text opens in $EDITOR with both versions marked;
+// done is false while a marker is left, so nothing is written.
+func (a *App) merge(e state.Entry) (data []byte, done bool, err error) {
+	data, conflicts, err := a.st.Merge(e)
+	if err != nil || conflicts == 0 {
+		return data, err == nil, err
+	}
+	dir, err := editDir()
+	if err != nil {
+		return nil, false, err
+	}
+	defer os.RemoveAll(dir)
+	p := filepath.Join(dir, "merged-"+filepath.Base(e.Local))
+	if err := os.WriteFile(p, data, 0o600); err != nil {
+		return nil, false, err
+	}
+	if err := a.runEditor(append(editorArgs(), p)); err != nil {
+		return nil, false, err
+	}
+	if data, err = os.ReadFile(p); err != nil {
+		return nil, false, err
+	}
+	if merge.HasMarkers(data) {
+		a.fail(errors.New("conflict markers left, nothing written. m merges again"))
+		return nil, false, nil
+	}
+	return data, true, nil
+}
+
+// editDir makes a private folder for text to edit, in memory if the
+// system has a runtime folder. The caller removes it.
+func editDir() (string, error) {
+	base := os.Getenv("XDG_RUNTIME_DIR")
+	if base == "" {
+		base = os.TempDir()
+	}
+	return os.MkdirTemp(base, "yurt-")
+}
+
 // edit opens both sides in $EDITOR. The edited local copy becomes the
 // result for both sides. changed is false if it was left as it was.
 func (a *App) edit(e state.Entry) ([]byte, bool, error) {
@@ -459,11 +521,7 @@ func (a *App) edit(e state.Entry) ([]byte, bool, error) {
 	if err != nil {
 		return nil, false, err
 	}
-	base := os.Getenv("XDG_RUNTIME_DIR")
-	if base == "" {
-		base = os.TempDir()
-	}
-	dir, err := os.MkdirTemp(base, "yurt-")
+	dir, err := editDir()
 	if err != nil {
 		return nil, false, err
 	}

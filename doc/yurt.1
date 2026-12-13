@@ -210,6 +210,17 @@ Missing file: restore it and every other missing file
 .B d
 Missing file: delete it from the repo.
 .TP
+.B m
+Both changed: merge them. Changes on different lines go in as they are.
+Where both changed the same lines, the merge opens in
+.B $EDITOR
+with both versions between
+.B <<<<<<< local
+and
+.B >>>>>>> repo
+lines; keep what you want and delete the marker lines. Nothing is written
+while a marker is left.
+.TP
 .B e
 Edit both in
 .BR $EDITOR .
@@ -222,18 +233,28 @@ Skip.
 .BR h " " esc
 Stop.
 .SH STATES
+yurt keeps each file as the last sync left it, so it can tell which
+side changed since.
 .TP
 .B same
 Both sides match.
 .TP
-.B local newer
-Differ, local changed last.
+.B changed here
+Only local changed since the last sync.
 .TP
-.B repo newer
-Differ, repo changed last.
+.B repo changed
+Only the repo changed since the last sync, as after a pull.
 .TP
-.B differ
-Differ, same time. Sync takes local.
+.B both changed
+Both changed, on different lines.
+.B m
+merges them.
+.TP
+.B conflict
+Both changed the same lines.
+.B m
+merges the rest and opens the lines both changed in
+.BR $EDITOR .
 .TP
 .B missing
 Gone locally. Sync deletes it from the repo.
@@ -254,6 +275,18 @@ Can't be read.
 .B could be added
 New files next to ones you manage.
 Opens in the browser, showing only those files and their folders.
+.PP
+A file yurt has no copy of from the last sync, such as one changed
+before this version of yurt, gets one of these by time instead:
+.TP
+.B local newer
+Differ, local changed last.
+.TP
+.B repo newer
+Differ, repo changed last.
+.TP
+.B differ
+Differ, same time. Sync takes local.
 .SH GIT SYNC
 If the repo is a Git checkout with an upstream branch, yurt fetches once
 in the background at startup.
@@ -616,6 +649,10 @@ next to an existing one.
 .I ~/.local/state/yurt/
 Each template as this computer gets it
 .RB ( template_copies ).
+.TP
+.I ~/.local/state/yurt/synced/
+Each file as the last sync left it on this computer, to tell which side
+changed and to merge. An encrypted file's copy is encrypted to the key.
 .TP
 .I ~/.config/yurt/key.age
 The age key.
