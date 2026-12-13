@@ -6,6 +6,8 @@ package crypt
 
 import (
 	"bytes"
+	"crypto/hmac"
+	"crypto/sha256"
 	"errors"
 	"io"
 	"io/fs"
@@ -121,4 +123,15 @@ func (k *Key) Decrypt(data []byte) ([]byte, error) {
 		return nil, errors.New("can't decrypt")
 	}
 	return io.ReadAll(r)
+}
+
+// Fingerprint is a keyed hash of data: it tells whether data changed,
+// but without the key it can't be used to guess what data is.
+func (k *Key) Fingerprint(data []byte) [32]byte {
+	secret := sha256.Sum256([]byte("yurt fingerprint\x00" + k.id.String()))
+	mac := hmac.New(sha256.New, secret[:])
+	mac.Write(data)
+	var out [32]byte
+	copy(out[:], mac.Sum(nil))
+	return out
 }

@@ -146,7 +146,7 @@ func (s *Store) finishVaultAdd(added []string, err error) (int, error) {
 		if e := s.settle(f, v.data, v.data, v.mode, v.mtime); e != nil && err == nil {
 			err = e
 		} else if e == nil {
-			s.keepSynced(Entry{Local: f, Vault: true, Enc: true}, s.render(v.data))
+			s.synced(Entry{Local: f, Vault: true, Enc: true}, s.render(v.data))
 		}
 	}
 	return len(added), err

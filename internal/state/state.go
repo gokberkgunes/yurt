@@ -73,10 +73,13 @@ type Store struct {
 	// or with one of the extensions get only the quick check.
 	TrustOver int64
 	TrustExt  []string
-	// SyncedDir keeps each file as the last sync left it. "": none kept.
-	SyncedDir string
-	VaultPath string           // the vault file, next to the key
-	vault     map[string]vfile // nil while locked
+	// SyncedDir holds each computer's record of how the last sync left
+	// every file. "": none kept.
+	SyncedDir      string
+	records        map[string]synced // the record, read by each scan
+	recordsChanged bool
+	VaultPath      string           // the vault file, next to the key
+	vault          map[string]vfile // nil while locked
 }
 
 func (s *Store) repoPath(rel string) string { return filepath.Join(s.M.Repo, rel) }
@@ -97,6 +100,8 @@ func (s *Store) Scan(full bool) ([]Entry, error) {
 		return nil, err
 	}
 	verr := s.loadVault()
+	s.loadSynced()
+	defer s.saveSynced()
 	var out []Entry
 	err := filepath.WalkDir(s.M.Repo, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -187,10 +192,11 @@ func (s *Store) check(e *Entry, full bool) {
 	e.LocalMod = info.MTime
 	if (!full || s.trusted(e.Local, info.Size)) && info.MTime.Equal(e.RepoMod) && (e.Enc || info.Size == rsize || info.Size == s.copySize(*e)) {
 		e.Status = Same
-		// A first scan keeps a synced copy of each file that matches.
-		if !s.trusted(e.Local, info.Size) && !s.hasSynced(*e) && (!e.Enc || s.Key != nil) {
+		// A first scan records each file that matches, but doesn't read
+		// big trusted files for it.
+		if !s.trusted(e.Local, info.Size) && !s.recorded(*e) && (!e.Enc || s.Key != nil) {
 			if local, err := s.L.Read(e.Local); err == nil {
-				s.keepSynced(*e, local)
+				s.record(*e, local, "")
 			}
 		}
 		return
@@ -211,9 +217,7 @@ func (s *Store) check(e *Entry, full bool) {
 	case bytes.Equal(local, repo):
 		e.Status = Same
 		s.matchTimes(e) // so the next quick check skips it
-		if old, ok := s.synced(*e); !ok || !bytes.Equal(old, local) {
-			s.keepSynced(*e, local)
-		}
+		s.record(*e, local, "")
 	case s.changedSince(e, local, repo): // sets the status
 	case e.LocalMod.After(e.RepoMod):
 		e.Status = LocalNewer
@@ -382,7 +386,7 @@ func (s *Store) UseLocal(e Entry) error {
 	if err := s.settle(e.Local, raw, data, info.Mode, info.MTime); err != nil {
 		return err
 	}
-	s.keepSynced(e, s.render(raw))
+	s.synced(e, s.render(raw))
 	return nil
 }
 
@@ -421,7 +425,7 @@ func (s *Store) UseRepo(e Entry) error {
 	if err := s.L.Write(e.Local, data, mode, mtime, s.dirMode); err != nil {
 		return err
 	}
-	s.keepSynced(e, data)
+	s.synced(e, data)
 	return nil
 }
 
@@ -447,13 +451,14 @@ func (s *Store) UseBoth(e Entry, data []byte) error {
 	if err := s.putRepo(e, raw, info.Mode, now); err != nil {
 		return err
 	}
-	s.keepSynced(e, s.render(raw))
+	s.synced(e, s.render(raw))
 	return nil
 }
 
 // Remove deletes a file from the repo (never the local file).
 func (s *Store) Remove(e Entry) error {
-	s.dropSynced(e)
+	s.forget(e)
+	s.saveSynced()
 	if e.Vault {
 		if _, ok := s.vault[e.Local]; !ok {
 			return errLocked
@@ -697,7 +702,7 @@ func (s *Store) addFile(local string, mode AddMode, managed map[string]Entry, re
 	if err := s.settle(local, f.data, f.data, f.mode, f.mtime); err != nil {
 		return err
 	}
-	s.keepSynced(Entry{Local: local, Enc: enc}, s.render(f.data))
+	s.synced(Entry{Rel: rel, Local: local, Enc: enc}, s.render(f.data))
 	return nil
 }
 

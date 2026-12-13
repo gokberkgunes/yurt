@@ -2,6 +2,7 @@ package ui
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -14,7 +15,7 @@ import (
 	"yurt/internal/state"
 )
 
-// TestMain keeps the tests' synced copies and template copies out of the
+// TestMain keeps the tests' sync records and template copies out of the
 // user's state and cache folders.
 func TestMain(m *testing.M) {
 	dir, err := os.MkdirTemp("", "yurt-ui-test-")
@@ -119,7 +120,13 @@ func TestSyncMergesBothChanges(t *testing.T) {
 	}
 	a.conf()
 	if !strings.HasPrefix(a.st.SyncedDir, os.Getenv("XDG_STATE_HOME")) {
-		t.Fatalf("synced copies go to %q", a.st.SyncedDir)
+		t.Fatalf("the sync record goes to %q", a.st.SyncedDir)
+	}
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+	os.MkdirAll(repo, 0o700)
+	if out, err := exec.Command("git", "-C", repo, "init", "-q").CombinedOutput(); err != nil {
+		t.Fatalf("git init: %v %s", err, out)
 	}
 	local := filepath.Join(home, ".zshrc")
 	if err := os.WriteFile(local, []byte("a\nb\nc\nd\ne\n"), 0o600); err != nil {

@@ -233,8 +233,8 @@ Skip.
 .BR h " " esc
 Stop.
 .SH STATES
-yurt keeps each file as the last sync left it, so it can tell which
-side changed since.
+yurt records how the last sync left each file, so it can tell which side
+changed since.
 .TP
 .B same
 Both sides match.
@@ -255,6 +255,12 @@ Both changed the same lines.
 .B m
 merges the rest and opens the lines both changed in
 .BR $EDITOR .
+A file whose old text is not in Git, such as one in the vault, also shows
+as a conflict when both changed; settle it with
+.BR l ,
+.B r
+or
+.BR e .
 .TP
 .B missing
 Gone locally. Sync deletes it from the repo.
@@ -276,8 +282,8 @@ Can't be read.
 New files next to ones you manage.
 Opens in the browser, showing only those files and their folders.
 .PP
-A file yurt has no copy of from the last sync, such as one changed
-before this version of yurt, gets one of these by time instead:
+A file yurt has no record of, such as one that differed before this
+version of yurt, gets one of these by time instead:
 .TP
 .B local newer
 Differ, local changed last.
@@ -650,9 +656,16 @@ next to an existing one.
 Each template as this computer gets it
 .RB ( template_copies ).
 .TP
-.I ~/.local/state/yurt/synced/
-Each file as the last sync left it on this computer, to tell which side
-changed and to merge. An encrypted file's copy is encrypted to the key.
+.I ~/.local/state/yurt/records/
+How the last sync left each file on this computer: a fingerprint, to tell
+which side changed, and the Git object of its repo file, to find the old
+text to merge with. No file is copied. An encrypted file's fingerprint is
+keyed, so it says nothing about the text. Vault files and repos without
+Git get no merge: both changed is a conflict to settle with
+.BR l ,
+.B r
+or
+.BR e .
 .TP
 .I ~/.config/yurt/key.age
 The age key.

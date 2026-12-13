@@ -278,7 +278,7 @@ func (a *App) conf() config.Config {
 	a.st.Template = c.TemplateMode
 	a.st.CopyDir = copyDir(c.TemplateCopies)
 	if dir := copyDir("state"); dir != "" {
-		a.st.SyncedDir = filepath.Join(dir, "synced")
+		a.st.SyncedDir = filepath.Join(dir, "records")
 	}
 	a.st.TrustOver = int64(c.TrustMtimeOverMB) << 20
 	a.st.TrustExt = c.TrustMtimeFor
