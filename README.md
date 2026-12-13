@@ -1,5 +1,8 @@
 mix of lf and chezmoi
 
+![yurt main menu: Sync lists files that differ from the repo](doc/screenshot.png)
+![yurt sync review: a diff of a changed file, keep local or keep repo](doc/screenshot-diff.png)
+
 - human designed, AI written
 - GPL
 - support root system files
