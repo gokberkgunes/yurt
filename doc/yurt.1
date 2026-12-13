@@ -465,20 +465,20 @@ toggles).
 Under
 .BR [sync] :
 .TP
-.BI trust_mtime " = false"
-Sync reads every file first.
-.B true
-trusts the quick check: a file with the same time on both sides
+.BI trust_mtime " = true"
+Sync trusts the quick check: a file with the same time on both sides
 (and the same size, if not encrypted) counts as same.
+.B false
+reads every file first.
 .TP
-.BI trust_mtime_over_mb " = 0"
+.BI trust_mtime_over_mb " = 5"
 Trust the quick check, as
 .B trust_mtime
 does, for files bigger than this many MB.
 .B 0
 means none.
 .TP
-.BI trust_mtime_for " ="
+.BI trust_mtime_for " = pdf exe AppImage"
 Trust the quick check for files with these extensions, separated by
 spaces, such as
 .BR "pdf exe appimage" .

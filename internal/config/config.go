@@ -45,7 +45,8 @@ type Config struct {
 // Default settings.
 func Default() Config {
 	return Config{Hints: true, MtimeFrom: "repo", SearchMode: "filter", DiffMode: "line", ShowDotfiles: true,
-		TemplateMode: "both", TemplateCopies: "local"}
+		TemplateMode: "both", TemplateCopies: "local",
+		TrustMtime: true, TrustMtimeOverMB: 5, TrustMtimeFor: []string{"pdf", "exe", "appimage"}}
 }
 
 // Load reads the config file. A missing file means defaults.

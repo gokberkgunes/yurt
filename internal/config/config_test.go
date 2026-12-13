@@ -81,7 +81,7 @@ func TestLoad(t *testing.T) {
 		t.Fatal("bad hints accepted")
 	}
 	c, err = Load(filepath.Join(t.TempDir(), "none"))
-	if err != nil || c.SearchMode != "filter" || c.TrustMtime || !c.Hints {
+	if err != nil || c.SearchMode != "filter" || !c.TrustMtime || !c.Hints {
 		t.Fatal(c, err)
 	}
 }

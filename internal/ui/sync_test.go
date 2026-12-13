@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gokberkgunes/belgi/term"
 
@@ -137,6 +138,8 @@ func TestSyncMergesBothChanges(t *testing.T) {
 	}
 	os.WriteFile(filepath.Join(repo, "zshrc.dot"), []byte("a\nb\nc\nd\nE\n"), 0o600)
 	os.WriteFile(local, []byte("A\nb\nc\nd\ne\n"), 0o600)
+	earlier := time.Now().Add(-time.Minute) // edited here before the pull
+	os.Chtimes(local, earlier, earlier)
 
 	a.sync()
 	v, ok := a.top().(*diffView)
