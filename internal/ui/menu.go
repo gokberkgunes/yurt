@@ -107,8 +107,11 @@ func syncPreview(a *App, rows int) []term.Line {
 	if a.gitFetchErr != nil {
 		out = append(out, term.Text(" "+a.gitFetchErr.Error(), sDim))
 	}
-	if notice := a.gitStatus.updateNotice(); notice != "" {
+	if notice := a.gitStatus.updateNotice(a.repoShort()); notice != "" {
 		out = append(out, term.Text(" "+notice, sRed))
+	}
+	if notice := a.gitStatus.waitNotice(); notice != "" {
+		out = append(out, term.Text(" "+notice, sDim))
 	}
 	if notice := a.gitStatus.pushNotice(); notice != "" {
 		out = append(out, term.Text(" "+notice, sGreen))

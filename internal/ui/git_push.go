@@ -87,7 +87,7 @@ func (a *App) gitPushReady(previous gitStatus) bool {
 		a.fail(a.gitErr)
 		return false
 	}
-	if notice := a.gitStatus.updateNotice(); notice != "" {
+	if notice := a.gitStatus.updateNotice(a.repoShort()); notice != "" {
 		a.fail(errors.New(notice))
 		return false
 	}

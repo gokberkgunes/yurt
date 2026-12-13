@@ -16,36 +16,74 @@ import (
 
 type gitStatus struct {
 	branch, head, upstream string
-	behind, ahead          bool
+	ahead                  bool
+	behind                 int  // upstream commits not in HEAD
+	merging                bool // Git reports unmerged files
 	changes                []string
-	conflicts              gitConflicts
+	// conflicts are the files sync leaves alone until Git is done: the
+	// unmerged ones, or the ones upstream changed.
+	conflicts gitConflicts
 }
 
-func (s gitStatus) needsUpdate() bool { return s.behind || len(s.conflicts) > 0 }
+func (s gitStatus) needsUpdate() bool { return s.behind > 0 || len(s.conflicts) > 0 }
 
 func (s gitStatus) needsPush() bool { return s.ahead || len(s.changes) > 0 }
 
-func (s gitStatus) updateNotice() string {
-	if len(s.conflicts) > 0 {
-		return s.conflicts.message()
+// updateNotice says what to do in Git, with the command to run.
+func (s gitStatus) updateNotice(repo string) string {
+	if s.merging {
+		return fmt.Sprintf("a Git merge is unfinished. finish it in %s, then sync", shellPath(repo))
 	}
-	if s.behind {
-		return "Git checkout is behind upstream"
+	if s.behind > 0 {
+		return fmt.Sprintf("upstream has %s. pull with: git -C %s pull", plural(s.behind, "new commit"), shellPath(repo))
 	}
 	return ""
+}
+
+// waitNotice says which files sync leaves for later, and why.
+func (s gitStatus) waitNotice() string {
+	if len(s.conflicts) == 0 {
+		return ""
+	}
+	after := "the pull"
+	if s.merging {
+		after = "the merge"
+	}
+	if len(s.conflicts) == 1 {
+		return fmt.Sprintf("%q waits for %s", s.conflicts[0], after)
+	}
+	return fmt.Sprintf("%d files wait for %s, like %q. the rest sync now", len(s.conflicts), after, s.conflicts[0])
 }
 
 func (s gitStatus) pushNotice() string {
 	if !s.needsPush() {
 		return ""
 	}
+	if s.merging {
+		return "your changes can go up after the merge"
+	}
 	if s.needsUpdate() {
-		return "update Git checkout before pushing"
+		return "your changes can go up after the pull"
 	}
 	if len(s.changes) > 0 {
 		return "commit and push Git changes"
 	}
 	return "push Git commits"
+}
+
+func plural(n int, thing string) string {
+	if n == 1 {
+		return "1 " + thing
+	}
+	return fmt.Sprintf("%d %ss", n, thing)
+}
+
+// shellPath quotes a path only when a shell would need it.
+func shellPath(p string) string {
+	if strings.ContainsAny(p, " \t\n'\"\\$`;&|<>()*?[]#") {
+		return "'" + strings.ReplaceAll(p, "'", `'\''`) + "'"
+	}
+	return p
 }
 
 type gitConflicts []string
@@ -57,13 +95,6 @@ func (c gitConflicts) blocks(rel string) bool {
 		}
 	}
 	return false
-}
-
-func (c gitConflicts) message() string {
-	if len(c) == 1 {
-		return fmt.Sprintf("sync Git checkout for %q", c[0])
-	}
-	return fmt.Sprintf("sync Git checkout for %d paths (including %q)", len(c), c[0])
 }
 
 type gitCheckout string
@@ -172,7 +203,7 @@ func (repo gitCheckout) status() (gitStatus, error) {
 			return status, err
 		}
 	}
-	if !status.behind {
+	if status.behind == 0 {
 		return status, nil
 	}
 
@@ -221,7 +252,7 @@ func parseGitStatus(out string) (gitStatus, error) {
 				if err != nil || err2 != nil || a < 0 || b > 0 {
 					return gitStatus{}, fmt.Errorf("unexpected Git ahead and behind counts %q", value)
 				}
-				status.ahead, status.behind, counts = a > 0, b < 0, true
+				status.ahead, status.behind, counts = a > 0, -b, true
 			}
 		case "1", "u":
 			// Split only the metadata fields so spaces and newlines in
@@ -237,6 +268,7 @@ func parseGitStatus(out string) (gitStatus, error) {
 			path := fields[n-1]
 			status.changes = append(status.changes, strings.ReplaceAll(fields[0], ".", " ")+" "+path)
 			if kind == "u" {
+				status.merging = true
 				status.conflicts = append(status.conflicts, path)
 			}
 		case "?":
@@ -294,6 +326,9 @@ func (a *App) refreshGit() {
 		a.gitStatus, a.gitErr = gitCheckout(a.st.M.Repo).status()
 	}
 }
+
+// repoShort is the repo path as the user would type it.
+func (a *App) repoShort() string { return a.st.M.Short(a.st.M.Repo) }
 
 func gitPaths(out string) []string {
 	if out == "" {

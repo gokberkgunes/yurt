@@ -299,9 +299,12 @@ in the background at startup.
 .B Sync
 turns red and reads
 .B "Git & Sync"
-when upstream commits are pending or the checkout has conflicts.
-Pull and resolve conflicts in Git.
-Yurt skips affected files and reviews the others.
+when upstream has new commits or a Git merge is unfinished.
+Its preview gives the command to run, such as
+.BR "git \-C ~/.local/share/yurt pull" ,
+and lists the files that wait for it.
+Yurt skips those files and reviews the others.
+Sync again after the pull to review them.
 If the fetch fails, as when offline, the review goes on against the
 upstream yurt last saw.
 .PP

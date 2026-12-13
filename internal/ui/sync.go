@@ -371,14 +371,23 @@ func (r *syncRun) finish(a *App) {
 	a.rescan()
 	a.refreshGit()
 	summary := fmt.Sprintf("synced %d", r.ok)
+	held := len(a.gitStatus.conflicts)
 	if len(r.queue) == 0 {
 		summary = "nothing to sync"
+		if held > 0 {
+			summary = "nothing else to sync"
+		}
+	}
+	if held == 1 {
+		summary += ", 1 file waits for Git"
+	} else if held > 1 {
+		summary += fmt.Sprintf(", %d files wait for Git", held)
 	}
 	if r.skipped > 0 {
 		summary += fmt.Sprintf(", skipped %d locked", r.skipped)
 	}
 	if a.gitFetch != nil {
-		summary += ", Git upstream not fetched"
+		summary += ", upstream not checked yet"
 	}
 	if r.fail > 0 {
 		a.reportSync(fmt.Sprintf("%s, failed %d: %v", summary, r.fail, r.first))
@@ -393,9 +402,9 @@ func (r *syncRun) finish(a *App) {
 func (a *App) reportSync(summary string) {
 	if a.gitErr != nil {
 		a.fail(fmt.Errorf("%s, %w", summary, a.gitErr))
+	} else if notice := a.gitStatus.updateNotice(a.repoShort()); notice != "" {
+		a.say("%s. %s", summary, notice)
 	} else if notice := a.gitStatus.pushNotice(); notice != "" {
-		a.say("%s, %s", summary, notice)
-	} else if notice := a.gitStatus.updateNotice(); notice != "" {
 		a.say("%s, %s", summary, notice)
 	} else {
 		a.say("%s", summary)

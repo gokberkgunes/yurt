@@ -32,7 +32,7 @@ func TestParseGitStatus(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if status.head != "abc123" || status.branch != "local" || status.upstream != "other/main" || !status.ahead || !status.behind {
+	if status.head != "abc123" || status.branch != "local" || status.upstream != "other/main" || !status.ahead || status.behind != 2 || !status.merging {
 		t.Fatalf("unexpected branch status: %+v", status)
 	}
 	if !slices.Equal(status.changes, []string{" M " + path, "UU conflicted file", "?? new file"}) ||
@@ -121,7 +121,7 @@ func TestGitSyncSkipsOnlyPendingPaths(t *testing.T) {
 	if err != nil || string(data) != "independent local edit\n" {
 		t.Fatalf("independent checkout file = %q, error = %v", data, err)
 	}
-	if label := a.syncItem().label; label != "Git & Sync" || a.msgErr || !strings.Contains(a.msg, "update Git checkout before pushing") {
+	if label := a.syncItem().label; label != "Git & Sync" || a.msgErr || !strings.Contains(a.msg, "1 file waits for Git. upstream has 1 new commit. pull with: git -C ") {
 		t.Fatalf("incoming changes should still take priority after review, got %q and %q", label, a.msg)
 	}
 
