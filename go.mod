@@ -4,7 +4,7 @@ go 1.27.4
 
 require (
 	filippo.io/age v1.3.2
-	github.com/gokberkgunes/belgi v0.3.0
+	github.com/gokberkgunes/belgi v0.4.1
 	golang.org/x/sys v0.50.0
 	golang.org/x/term v0.48.0
 )
