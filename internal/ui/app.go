@@ -166,12 +166,6 @@ func Run() error {
 		if k == "ctrl-c" {
 			break
 		}
-		if k == "ctrl-z" { // also a SIGTSTP from outside
-			if err := a.t.Stop(); err != nil {
-				a.fail(err)
-			}
-			continue
-		}
 		if t, ok := a.top().(typer); k == "q" && !(ok && t.Typing()) {
 			break
 		}
