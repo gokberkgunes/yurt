@@ -5,8 +5,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/gokberkgunes/belgi"
 	"github.com/gokberkgunes/belgi/term"
+	"github.com/gokberkgunes/belgi/widget"
 )
 
 // keyMenu is a view waiting for the second key of a pair, like z.
@@ -85,10 +85,10 @@ func hintLine(hs []string) term.Line {
 }
 
 // width of a line in cells.
-func width(l term.Line) int { return belgi.Width(l) }
+func width(l term.Line) int { return widget.Width(l) }
 
 // fit cuts or pads a line to exactly w cells.
-func fit(l term.Line, w int) term.Line { return belgi.Fit(l, w) }
+func fit(l term.Line, w int) term.Line { return widget.Fit(l, w) }
 
 // spread puts left and right on one line of w cells. If both don't fit,
 // left wins: it is the file name or the key hints.
@@ -119,7 +119,7 @@ func frame(a *App, w, h int, title string, left, right []term.Line) []term.Line 
 	if a.st.System {
 		title += " [system]"
 	}
-	return belgi.Frame(w, h, leftWidth(w), term.Text(title, sBold), left, right, sBorder)
+	return widget.Frame(w, h, leftWidth(w), term.Text(title, sBold), left, right, sBorder)
 }
 
 // paneRows is how many content rows a frame of height h has.

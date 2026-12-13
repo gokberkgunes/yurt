@@ -5,8 +5,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/gokberkgunes/belgi"
 	"github.com/gokberkgunes/belgi/term"
+	"github.com/gokberkgunes/belgi/widget"
 
 	"yurt/internal/diff"
 	"yurt/internal/paths"
@@ -26,12 +26,12 @@ func TestLayoutWithWideCharacters(t *testing.T) {
 				t.Fatalf("width %d: %d lines", w, len(lines))
 			}
 			for i, l := range lines {
-				if got := belgi.Width(l); got != w {
+				if got := widget.Width(l); got != w {
 					t.Errorf("width %d, two panes %v, line %d is %d cells: %v", w, r != nil, i, got, l)
 				}
 			}
 		}
-		if got := belgi.Width(spread(term.Text("日本 a", term.Plain), term.Text("1/2", term.Plain), w)); got > w {
+		if got := widget.Width(spread(term.Text("日本 a", term.Plain), term.Text("1/2", term.Plain), w)); got > w {
 			t.Errorf("spread at width %d took %d cells", w, got)
 		}
 	}
@@ -94,8 +94,8 @@ func TestWrapKeepsWideText(t *testing.T) {
 		for w := 3; w <= 12; w++ {
 			var got strings.Builder
 			for i, row := range wrap([]term.Line{line}, w) {
-				if belgi.Width(row) > w {
-					t.Errorf("width %d: row %d is %d cells: %v", w, i, belgi.Width(row), row)
+				if widget.Width(row) > w {
+					t.Errorf("width %d: row %d is %d cells: %v", w, i, widget.Width(row), row)
 				}
 				for j, s := range row {
 					if j == 0 && i == 0 {

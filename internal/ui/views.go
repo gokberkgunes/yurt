@@ -16,8 +16,8 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/gokberkgunes/belgi"
 	"github.com/gokberkgunes/belgi/term"
+	"github.com/gokberkgunes/belgi/widget"
 
 	"yurt/internal/paths"
 	"yurt/internal/state"
@@ -26,7 +26,7 @@ import (
 // cursor is a selection inside a scrolling list: belgi's, plus n, the
 // list length at the last draw, for the counter on the bottom line.
 type cursor struct {
-	belgi.Cursor
+	widget.Cursor
 	n int
 }
 
@@ -986,7 +986,7 @@ func (v *confirmView) Key(a *App, k string) {
 type inputView struct {
 	label     string
 	hidden    bool
-	ed        belgi.Editor
+	ed        widget.Editor
 	refused   string // why enter is refused until ctrl-u, "" if it isn't
 	cursorCol int    // where Draw put the text cursor, -1 for nowhere
 	details   []string
