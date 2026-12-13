@@ -73,6 +73,9 @@ type Store struct {
 	// or with one of the extensions get only the quick check.
 	TrustOver int64
 	TrustExt  []string
+	// TrustBinaries gives files that are not text, such as programs,
+	// PDFs and images, only the quick check too.
+	TrustBinaries bool
 	// SyncedDir holds each computer's record of how the last sync left
 	// every file. "": none kept.
 	SyncedDir      string
@@ -190,11 +193,11 @@ func (s *Store) check(e *Entry, full bool) {
 		return
 	}
 	e.LocalMod = info.MTime
-	if (!full || s.trusted(e.Local, info.Size)) && info.MTime.Equal(e.RepoMod) && (e.Enc || info.Size == rsize || info.Size == s.copySize(*e)) {
+	if (!full || s.trusted(*e, info.Size)) && info.MTime.Equal(e.RepoMod) && (e.Enc || info.Size == rsize || info.Size == s.copySize(*e)) {
 		e.Status = Same
 		// A first scan records each file that matches, but doesn't read
 		// big trusted files for it.
-		if !s.trusted(e.Local, info.Size) && !s.recorded(*e) && (!e.Enc || s.Key != nil) {
+		if !s.recorded(*e) && (!e.Enc || s.Key != nil) && !s.trusted(*e, info.Size) {
 			if local, err := s.L.Read(e.Local); err == nil {
 				s.record(*e, local, "", info.MTime)
 			}
@@ -231,13 +234,17 @@ func (s *Store) check(e *Entry, full bool) {
 }
 
 // trusted reports whether a file gets only the quick check, even in a
-// full scan.
-func (s *Store) trusted(local string, size int64) bool {
+// full scan: a big file, one with a trusted extension or, with
+// TrustBinaries, one that is not text.
+func (s *Store) trusted(e Entry, size int64) bool {
 	if s.TrustOver > 0 && size > s.TrustOver {
 		return true
 	}
-	ext := strings.ToLower(strings.TrimPrefix(filepath.Ext(local), "."))
-	return ext != "" && slices.Contains(s.TrustExt, ext)
+	ext := strings.ToLower(strings.TrimPrefix(filepath.Ext(e.Local), "."))
+	if ext != "" && slices.Contains(s.TrustExt, ext) {
+		return true
+	}
+	return s.TrustBinaries && s.binary(e)
 }
 
 // matchTimes gives both sides of a same file the same time, taken from

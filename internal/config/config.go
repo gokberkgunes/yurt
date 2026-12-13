@@ -28,6 +28,9 @@ type Config struct {
 	// many MB (0: none) and with these extensions, lower case, no dot.
 	TrustMtimeOverMB int
 	TrustMtimeFor    []string
+	// TrustMtimeForBinaries does the same for files that are not text:
+	// programs, PDFs, images and the like, told by their first bytes.
+	TrustMtimeForBinaries bool
 	// TemplateMode is how repo files hold one computer's lines: block,
 	// line or both.
 	TemplateMode string
@@ -46,7 +49,7 @@ type Config struct {
 func Default() Config {
 	return Config{Hints: true, MtimeFrom: "repo", SearchMode: "filter", DiffMode: "line", ShowDotfiles: true,
 		TemplateMode: "both", TemplateCopies: "local",
-		TrustMtime: true, TrustMtimeOverMB: 5, TrustMtimeFor: []string{"pdf", "exe", "appimage"}}
+		TrustMtime: true, TrustMtimeOverMB: 5, TrustMtimeFor: []string{"pdf", "exe", "appimage"}, TrustMtimeForBinaries: true}
 }
 
 // Load reads the config file. A missing file means defaults.
@@ -64,7 +67,8 @@ func Load(path string) (Config, error) {
 	n, inIgnore := 0, false
 	bad := func(what string) error { return fmt.Errorf("bad config line %d: %s", n, what) }
 	bools := map[string]*bool{
-		"trust_mtime": &c.TrustMtime, "hints": &c.Hints, "show_added": &c.ShowAdded,
+		"trust_mtime": &c.TrustMtime, "trust_mtime_for_binaries": &c.TrustMtimeForBinaries,
+		"hints": &c.Hints, "show_added": &c.ShowAdded,
 		"show_ignored": &c.ShowIgnored, "show_dotfiles": &c.ShowDotfiles,
 	}
 	for sc.Scan() {

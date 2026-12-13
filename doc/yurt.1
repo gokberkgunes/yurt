@@ -484,6 +484,13 @@ spaces, such as
 .BR "pdf exe appimage" .
 Case and a leading dot do not matter.
 .TP
+.BI trust_mtime_for_binaries " = true"
+Trust the quick check for files that are not text: programs, PDFs,
+images, archives and the like. yurt reads the first 8 KB of the repo
+copy: a known binary format, a NUL byte or bytes that are not UTF-8 make
+a file binary. Scripts, executable or not, are text. Encrypted files are
+not looked at.
+.TP
 .BI mtime_from " = repo"
 When both sides match but their times differ, copy the time from
 .B repo

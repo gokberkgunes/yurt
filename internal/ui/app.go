@@ -282,6 +282,7 @@ func (a *App) conf() config.Config {
 	}
 	a.st.TrustOver = int64(c.TrustMtimeOverMB) << 20
 	a.st.TrustExt = c.TrustMtimeFor
+	a.st.TrustBinaries = c.TrustMtimeForBinaries
 	a.st.Computer = c.Computer
 	if c.Computer == "" {
 		a.st.Computer = config.HostName(a.host)
