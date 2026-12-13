@@ -259,3 +259,53 @@ func TestSyncedVault(t *testing.T) {
 		t.Fatalf("want changed here, got %v", e.Status)
 	}
 }
+
+// A full check of unchanged files leaves the record alone: no file's
+// fingerprint is taken again, and nothing is written.
+func TestFullScanKeepsRecord(t *testing.T) {
+	s, local, _ := syncedSetup(t, true)
+	status(t, s, local)
+	st, err := os.Stat(s.syncedPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := st.ModTime()
+	time.Sleep(10 * time.Millisecond)
+	status(t, s, local)
+	if st, _ := os.Stat(s.syncedPath()); !st.ModTime().Equal(before) {
+		t.Fatal("a full check of unchanged files wrote the record again")
+	}
+	if !s.fresh(find(mustScan(t, s), local), int64(len(five)), localTime(t, local)) {
+		t.Fatal("record lost the file's size and time")
+	}
+}
+
+// An old record line, without size and time, still counts.
+func TestOldRecordLines(t *testing.T) {
+	s, local, repo := syncedSetup(t, true)
+	data, _ := os.ReadFile(s.syncedPath())
+	f := strings.Fields(string(data))
+	os.WriteFile(s.syncedPath(), []byte(strings.Join(f[:3], " ")+"\n"), 0o600)
+	write(t, repo, "a\nb\nc\nd\nE\n", time.Now())
+	if e := status(t, s, local); e.Status != RepoChanged {
+		t.Fatalf("want repo changed, got %v", e.Status)
+	}
+}
+
+func mustScan(t *testing.T, s *Store) []Entry {
+	t.Helper()
+	es, err := s.Scan(false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return es
+}
+
+func localTime(t *testing.T, p string) time.Time {
+	t.Helper()
+	st, err := os.Stat(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return st.ModTime()
+}

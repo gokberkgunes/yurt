@@ -196,7 +196,7 @@ func (s *Store) check(e *Entry, full bool) {
 		// big trusted files for it.
 		if !s.trusted(e.Local, info.Size) && !s.recorded(*e) && (!e.Enc || s.Key != nil) {
 			if local, err := s.L.Read(e.Local); err == nil {
-				s.record(*e, local, "")
+				s.record(*e, local, "", info.MTime)
 			}
 		}
 		return
@@ -217,7 +217,9 @@ func (s *Store) check(e *Entry, full bool) {
 	case bytes.Equal(local, repo):
 		e.Status = Same
 		s.matchTimes(e) // so the next quick check skips it
-		s.record(*e, local, "")
+		if !s.fresh(*e, int64(len(local)), e.LocalMod) {
+			s.record(*e, local, "", e.LocalMod)
+		}
 	case s.changedSince(e, local, repo): // sets the status
 	case e.LocalMod.After(e.RepoMod):
 		e.Status = LocalNewer

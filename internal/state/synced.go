@@ -7,11 +7,14 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"time"
 
 	"yurt/internal/diff"
 	"yurt/internal/fsx"
@@ -29,6 +32,9 @@ import (
 type synced struct {
 	fp   string // fingerprint of this computer's text
 	blob string // Git object of the repo file, "" if unknown
+	// The local file's size and time when fp was taken. While they
+	// stay the same, a scan needn't take the fingerprint again.
+	size, mtime int64
 }
 
 // syncedPath is the record file. Like template copies, it names the
@@ -64,12 +70,16 @@ func (s *Store) loadSynced() {
 	sc := bufio.NewScanner(bytes.NewReader(data))
 	for sc.Scan() {
 		f := strings.Fields(sc.Text())
-		if len(f) != 3 {
+		if len(f) != 5 && len(f) != 3 { // 3: from before sizes and times
 			continue
 		}
 		r := synced{fp: f[1]}
 		if f[2] != "-" {
 			r.blob = f[2]
+		}
+		if len(f) == 5 {
+			r.size, _ = strconv.ParseInt(f[3], 10, 64)
+			r.mtime, _ = strconv.ParseInt(f[4], 10, 64)
 		}
 		s.records[f[0]] = r
 	}
@@ -87,7 +97,7 @@ func (s *Store) saveSynced() {
 		if blob == "" {
 			blob = "-"
 		}
-		b.WriteString(k + " " + r.fp + " " + blob + "\n")
+		fmt.Fprintf(&b, "%s %s %s %d %d\n", k, r.fp, blob, r.size, r.mtime)
 	}
 	mode := fs.FileMode(0o600)
 	if fsx.WriteAtomic(p, b.Bytes(), fsx.AtomicWriteOptions{Mode: &mode, CreateParents: true}) == nil {
@@ -109,9 +119,13 @@ func (s *Store) fingerprint(e Entry, text []byte) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// record notes how a file stands after a sync. blob is the Git object
-// of its repo file, "" if unknown.
-func (s *Store) record(e Entry, text []byte, blob string) {
+// record notes how a file stands after a sync: text is this computer's
+// text, mtime the local file's time. blob is the Git object of its repo
+// file, "" if unknown.
+func (s *Store) record(e Entry, text []byte, blob string, mtime time.Time) {
+	if s.syncedPath() == "" {
+		return
+	}
 	if s.records == nil {
 		s.loadSynced()
 	}
@@ -120,17 +134,33 @@ func (s *Store) record(e Entry, text []byte, blob string) {
 		s.forget(e)
 		return
 	}
-	if old, ok := s.records[syncedKey(e)]; ok && old.fp == fp && (blob == "" || old.blob == blob) {
+	old, ok := s.records[syncedKey(e)]
+	if ok && old.fp == fp && blob == "" {
+		blob = old.blob
+	}
+	r := synced{fp, blob, int64(len(text)), mtime.UnixNano()}
+	if ok && old == r {
 		return
 	}
-	s.records[syncedKey(e)] = synced{fp, blob}
+	s.records[syncedKey(e)] = r
 	s.recordsChanged = true
+}
+
+// fresh reports whether a file's record was taken at this size and time,
+// so its fingerprint needn't be taken again.
+func (s *Store) fresh(e Entry, size int64, mtime time.Time) bool {
+	r, ok := s.records[syncedKey(e)]
+	return ok && r.size == size && r.mtime == mtime.UnixNano()
 }
 
 // synced records a file as the sync just left it, keeping its repo file
 // in Git's store so the old text can be found again, and saves.
 func (s *Store) synced(e Entry, text []byte) {
-	s.record(e, text, s.storeBlob(e))
+	var mtime time.Time
+	if info, err := s.L.Stat(e.Local); err == nil {
+		mtime = info.MTime
+	}
+	s.record(e, text, s.storeBlob(e), mtime)
 	s.saveSynced()
 }
 
