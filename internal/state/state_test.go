@@ -1,6 +1,8 @@
 package state
 
 import (
+	"archive/tar"
+	"bytes"
 	"os"
 	"path/filepath"
 	"strings"
@@ -489,5 +491,114 @@ func TestTrusted(t *testing.T) {
 		if got := find(es, filepath.Join(home, f)).Status; got != want {
 			t.Errorf("%s: %v, want %v", f, got, want)
 		}
+	}
+}
+
+func TestPortableVault(t *testing.T) {
+	s, home := setup(t)
+	key, err := crypt.Generate(filepath.Join(home, "key.age"), "pw")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Key = key
+	s.VaultPath = filepath.Join(home, "vault.age")
+	file := filepath.Join(home, ".config/app/secret")
+	system := filepath.Join(t.TempDir(), "system")
+	// An old vault had only absolute tar member names.
+	var archive bytes.Buffer
+	tw := tar.NewWriter(&archive)
+	for _, p := range []string{file, system} {
+		if err := tw.WriteHeader(&tar.Header{Name: p, Mode: 0600, Size: 4}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tw.Write([]byte("data")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	encrypted, err := key.Encrypt(archive.Bytes())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(s.VaultPath, encrypted, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.loadVault(); err != nil || !s.LegacyVault || string(s.vault[file].data) != "data" {
+		t.Fatalf("legacy load: %v", err)
+	}
+	if err := s.saveVault(); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.UpgradeVault(); err != nil {
+		t.Fatal(err)
+	}
+	other, nextHome := setup(t)
+	other.Key, other.VaultPath = key, s.VaultPath
+	target := filepath.Join(nextHome, ".config/app/secret")
+	es, err := other.Scan(true)
+	if err != nil || other.LegacyVault || len(es) != 1 || find(es, target).Status != Missing {
+		t.Fatalf("new home: %+v, %v", es, err)
+	}
+	if err := other.UseRepo(find(es, target)); err != nil {
+		t.Fatal(err)
+	}
+	if got := read(t, target); got != "data" {
+		t.Fatal(got)
+	}
+	other.System = true
+	es, err = other.Scan(true)
+	if err != nil || len(es) != 1 || es[0].Local != system {
+		t.Fatalf("system: %+v, %v", es, err)
+	}
+	for _, invalid := range []string{"home/../bad", "system//bad", "home/.", "other/file", "system" + target} {
+		if _, err := other.vaultLocal(invalid); err == nil {
+			t.Errorf("accepted %q", invalid)
+		}
+	}
+}
+
+func TestDanglingLinkDuringRestore(t *testing.T) {
+	s, home := setup(t)
+	p := filepath.Join(home, ".rc")
+	write(t, p, "text", time.Now())
+	if _, err := s.Add(p, false, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(p); err != nil {
+		t.Fatal(err)
+	}
+	es, _ := s.Scan(true)
+	missing := find(es, p)
+	if err := os.Symlink("absent", p); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.UseRepo(missing); err == nil {
+		t.Fatal("restore should refuse a newly dangling link")
+	}
+	es, _ = s.Scan(true)
+	if find(es, p).Status != Broken {
+		t.Fatal("expected broken link")
+	}
+	if dst, err := os.Readlink(p); err != nil || dst != "absent" {
+		t.Fatalf("link changed: %q %v", dst, err)
+	}
+}
+
+func TestUnreadableVaultIsBroken(t *testing.T) {
+	s, home := setup(t)
+	key, err := crypt.Generate(filepath.Join(home, "key.age"), "pw")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Key = key
+	s.VaultPath = filepath.Join(home, "vault.age")
+	if err := os.WriteFile(s.VaultPath, []byte("bad data"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	es, err := s.Scan(false)
+	if err == nil || len(es) != 1 || es[0].Status != Broken {
+		t.Fatalf("bad vault should not prompt for unlock again: %v %v", es, err)
 	}
 }

@@ -111,10 +111,14 @@ or
 .PP
 Yurt follows symbolic links.
 If you add a link to a file, Yurt copies the target's contents.
-Restoring through an existing link writes to the target and preserves the link.
+Writes through a working link preserve it.
+If the target is missing, Yurt reports
+.B broken
+and leaves the link alone.
+Create the target before restoring.
 .SH BROWSING FILES
 Most screens show a list on the left and a preview on the right.
-The bottom line shows the keys you can use.
+The bottom line normally shows key hints.
 In user mode, Yurt checks for outside changes when the terminal regains focus.
 .PP
 .B Add files
@@ -122,7 +126,11 @@ starts in your home directory.
 Adding a directory includes the files under it, except those already
 tracked or ignored.
 Yurt tracks individual files.
-New files in that directory need to be added separately.
+Add new local files separately.
+Yurt discovers regular files in the repository, including those
+received through Git. It skips names beginning with a dot.
+Directory adds skip inaccessible folders and nested directory links.
+To include a linked directory, select it directly.
 .PP
 Use
 .B Space
@@ -153,12 +161,16 @@ The check can miss secrets.
 Open
 .B Status
 to see files grouped by what changed.
-Select a group to see its directories and press
+Press
 .B Enter
-to list the files.
+to list the files in a group or to unlock the
+.B locked
+group.
 The
 .B could be added
-group lists untracked files alongside tracked ones.
+group lists untracked neighbors of tracked files.
+It skips files directly under your home directory or
+.IR / .
 Adding a directory from this view adds only the listed files.
 .PP
 Green marks matching files, yellow marks changes and magenta marks encrypted files.
@@ -168,10 +180,11 @@ Ignored entries appear dim when visible.
 .SH SYNCHRONIZATION
 Select
 .B Sync
-to preview pending changes.
+to preview changes from the last scan.
 Press
 .B Enter
-to review them one file at a time.
+to scan again and review changes one file at a time.
+Binary files show a notice instead of a text diff.
 Opening a diff from
 .B Tracked
 or
@@ -234,13 +247,16 @@ Press
 .B m
 to merge changes using the last synchronized version from Git.
 Yurt saves the result to both sides if the changes fit together.
-If they overlap, your editor opens with the competing lines marked
+Edits to the same or adjacent lines can conflict.
+Your editor then opens with the competing lines marked
 .BR "<<<<<<< local" ,
 .B =======
 and
 .BR ">>>>>>> repo" .
 Keep the text you want and remove all three markers.
-Yurt leaves both files alone if any markers remain.
+Yurt checks for the opening and closing markers before saving.
+Check the middle separator yourself because a line of equals signs
+can also be a heading.
 .PP
 If Yurt cannot find the old version, use
 .B e
@@ -266,7 +282,8 @@ Both copies changed and Yurt can merge them automatically with
 .BR m .
 .TP
 .B conflict
-Changes overlap or Yurt lacks the old version needed to merge them.
+Changes conflict, both sides changed a binary file, or Yurt lacks
+the old version needed for a merge.
 .TP
 .B missing
 The local file is absent.
@@ -282,7 +299,8 @@ or
 to continue without the locked files.
 .TP
 .B broken
-Yurt could not read the file.
+Yurt could not compare the file. Check the reported path and error
+for a broken link, invalid name, read failure or decryption problem.
 .PP
 Without a sync record, Yurt compares modification times.
 .B local newer
@@ -296,6 +314,8 @@ You choose which version to keep in all three cases.
 .B Sync
 copies changes between your files and the local repository.
 Git transfers commits between repositories.
+A plain repository works without Git. In a Git checkout, a failed
+Git status check stops Sync until you fix the error.
 After pulling, use
 .B Sync
 to apply the incoming changes.
@@ -303,7 +323,10 @@ After saving local edits with
 .BR Sync ,
 commit and push to share them.
 .SS First computer
-To start a Git history after adding files, run the following in a shell.
+These commands assume a fresh repository, a configured Git identity
+and an absolute or unset
+.BR XDG_DATA_HOME .
+Run them in a shell after adding files.
 Check the list before committing, especially for unencrypted secrets.
 .PP
 .nf
@@ -334,9 +357,11 @@ Run
 .B yurt
 and open
 .BR Sync .
+Unlock encrypted files when prompted.
 Press
 .B R
-at the first missing file to restore all missing files in this review.
+at the first missing file to restore the remaining missing files.
+Check the summary for failures.
 Yurt still asks about existing files that differ.
 Repeat in system mode for files outside your home.
 .SS Receiving changes
@@ -405,6 +430,21 @@ as well.
 The
 .B Encryption
 screen shows the key path and where each encrypted file is stored.
+Unlock the vault to see its individual files.
+.SS Moving a vault
+New vaults store home files relative to your home directory.
+System files keep their absolute locations.
+.PP
+Older vaults retain absolute paths until you convert them.
+Back up the original vault and key.
+On the original computer, unlock the vault in
+.B Encryption
+and press
+.B V
+if the old paths notice appears.
+Check the home directory before confirming.
+Use updated versions of Yurt on both machines.
+Older versions cannot interpret converted paths.
 .SS Encryption keys
 .TP
 .B m
@@ -430,7 +470,8 @@ Yurt checks your sudo credentials.
 In system mode the browser starts at
 .IR / .
 A dark red background marks system mode.
-Only files outside your home appear in this mode.
+The system browser skips your home directory.
+Switching modes resets the browser and clears its selection.
 Choose
 .B User mode
 to return to your home files.
@@ -438,7 +479,8 @@ to return to your home files.
 Run Yurt as yourself.
 It refuses to run as root and uses
 .B sudo
-for operations that need elevated privileges.
+for file operations that need elevated privileges.
+Directory listings still use your normal permissions.
 .SH TEMPLATES
 Suppose your laptop needs a larger terminal font than your desktop.
 You can keep both settings in one repository file.
@@ -491,9 +533,11 @@ Edit the repository copy to change the tags later.
 .PP
 When you save local edits back to the repository, existing lines keep
 their scope.
-A new line between two lines specific to this computer belongs to
-this computer too.
-Other new lines are shared.
+A line inserted within a block normally stays there.
+When you replace a line with several lines, the extra lines can
+inherit the replaced line's scope.
+Edit the repository template directly to control which computers
+receive a new line.
 .SH KEY BINDINGS
 Keys depend on the screen.
 In particular,
@@ -507,24 +551,26 @@ for the keys on those screens.
 .SS Navigation
 .TP 18
 .BR j ", " k
-Move down or up.
+Move down or up. The down and up arrows also work.
 .TP
 .BR g ", " G
-Go to the top or bottom.
+Go to the top or bottom. Home and End also work.
 .TP
 .BR Ctrl\-D ", " Ctrl\-U
-Move down or up half a page.
+Move down or up half a page. PageDown and PageUp also work.
 .TP
 .BR l ", " Enter
 Open the selected item or view a changed file's diff.
+The right arrow also works.
 .TP
 .BR h ", " Esc
 Go back.
 In the browser,
 .B h
-goes up one directory and
+or Backspace goes up one directory and
 .B Esc
-leaves the browser after clearing any search.
+clears an active query. Press Esc again to leave.
+The left arrow goes back in lists and up in the browser.
 .TP
 .BR q ", " Ctrl\-C
 Quit Yurt.
@@ -538,6 +584,9 @@ goes to that program.
 .TP 12
 .B s
 Start Sync from either screen.
+.TP
+.BR [ ", " ]
+Scroll a long menu preview up or down by one page.
 .TP
 .BR b ", " E ", " R
 From Status, open the browser, open Encryption or switch modes, respectively.
@@ -576,7 +625,7 @@ Show the visibility shortcuts.
 Toggle tracked files, ignored entries or dotfiles, respectively.
 .TP
 .B \(ti
-Jump to your home directory.
+Jump to your home directory in user mode.
 .TP
 .B R
 Switch between user and system mode.
@@ -631,7 +680,9 @@ A configuration error at startup stops Yurt and identifies the line to fix.
 .TP
 .B computer =
 Use the lowercase hostname without its domain when empty.
-An explicit name may contain letters, digits, hyphens and underscores.
+Set a name explicitly for localhost or an invalid hostname.
+Start with an ASCII letter or digit.
+The rest may also contain hyphens and underscores.
 .TP
 .B hints = true
 Set to
@@ -668,15 +719,23 @@ Show ignored entries when enabled.
 .B show_dotfiles = true
 Show names that begin with a dot.
 .SS [sync]
-The quick check treats matching modification times and sizes as a match.
-For encrypted copies it compares times alone.
-This can miss edits that preserve those attributes.
+By default, Sync compares the two copies byte for byte if their
+modification times or sizes differ.
+If both match, Yurt skips the comparison.
+For templates, the size of the saved local rendering can also match.
+For encrypted files, only the modification time determines whether
+to skip the comparison.
+.PP
+For example, changing font=14 to font=16 leaves the file size unchanged.
+Yurt detects the edit when your editor updates the modification time.
 .TP
 .B trust_mtime = true
-Use the quick check during Sync.
-Set this to
+Use this quick check during Sync.
+If a tool preserves modification times, set this to
 .B false
-to compare contents except for the three groups below.
+to compare contents even when times and sizes match.
+The three exceptions below still allow the quick check.
+Startup and browsing always use the quick check.
 .TP
 .B trust_mtime_over_mb = 5
 Allow the quick check for files larger than this many MiB.
@@ -694,22 +753,12 @@ known formats, NUL bytes or invalid UTF-8.
 .TP
 .B mtime_from = repo
 When contents match but times differ, copy the repository time to
-the local file.
+the local file. This can happen during a scan before review.
 Use
 .B local
 to copy the time in the opposite direction or
 .B none
 to leave both times alone.
-.PP
-These settings disable all four shortcuts during Sync.
-.PP
-.nf
-    [sync]
-    trust_mtime = false
-    trust_mtime_over_mb = 0
-    trust_mtime_for =
-    trust_mtime_for_binaries = false
-.fi
 .SS [templates]
 .TP
 .B template_mode = both
@@ -727,7 +776,7 @@ Use
 .B cache
 for the cache directory or
 .B disabled
-to read templates in full.
+to omit the extra copies.
 Yurt never saves these extra copies for encrypted files.
 .SS [ignore]
 Put one pattern per line at the end of the configuration.
@@ -748,6 +797,7 @@ This hides log files except those named
 and hides the application's cache directory.
 Exceptions take priority regardless of order.
 A directory exception also includes its contents.
+Use a path in the exception to reach a file inside an ignored directory.
 .PP
 A name alone matches anywhere.
 Paths such as

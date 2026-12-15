@@ -10,6 +10,7 @@ import (
 
 	"github.com/gokberkgunes/belgi/term"
 
+	"yurt/internal/crypt"
 	"yurt/internal/diff"
 	"yurt/internal/fsx"
 	"yurt/internal/paths"
@@ -154,5 +155,58 @@ func TestSyncMergesBothChanges(t *testing.T) {
 	}
 	if a.msg != "synced 1" {
 		t.Fatalf("summary = %q", a.msg)
+	}
+}
+
+func TestMissingEncryptedRestore(t *testing.T) {
+	home, repo, cfg := t.TempDir(), t.TempDir(), t.TempDir()
+	a := &App{st: &state.Store{M: paths.Mapper{Home: home, Repo: repo}, L: &fsx.Local{}}, cfgPath: filepath.Join(cfg, "yurt.conf"), keyPath: filepath.Join(cfg, "key.age"), views: []View{&menuView{}}}
+	key, err := crypt.Generate(a.keyPath, "pw")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.st.Key = key
+	for _, name := range []string{"one", "two"} {
+		p := filepath.Join(home, name)
+		if err := os.WriteFile(p, []byte(name), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := a.st.Add(p, true, nil); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Remove(p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	a.st.Key = nil
+	a.sync()
+	if _, ok := a.top().(*confirmView); !ok {
+		t.Fatalf("expected unlock prompt, got %T", a.top())
+	}
+	a.top().Key(a, "enter")
+	typeKeys(a, "p", "w", "enter")
+	v, ok := a.top().(*diffView)
+	if !ok || v.e.Status != state.Missing {
+		t.Fatalf("expected missing after unlock, got %T", a.top())
+	}
+	v.sync.key(a, v.e, "R")
+	for _, name := range []string{"one", "two"} {
+		data, err := os.ReadFile(filepath.Join(home, name))
+		if err != nil || string(data) != name {
+			t.Fatalf("%s: %q %v", name, data, err)
+		}
+	}
+}
+
+func TestSyncMissingOriginalKey(t *testing.T) {
+	repo := t.TempDir()
+	a := &App{st: &state.Store{M: paths.Mapper{Home: t.TempDir(), Repo: repo}, L: &fsx.Local{}}, cfgPath: filepath.Join(t.TempDir(), "yurt.conf"), keyPath: filepath.Join(t.TempDir(), "key.age"), views: []View{&menuView{}}}
+	if err := os.WriteFile(filepath.Join(repo, "file.age"), []byte("sealed"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	a.sync()
+	a.top().Key(a, "enter")
+	if !a.msgErr || !strings.Contains(a.msg, "original key") || len(a.views) != 1 {
+		t.Fatalf("expected restore instructions, got %q", a.msg)
 	}
 }

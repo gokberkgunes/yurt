@@ -40,21 +40,6 @@ func (s gitStatus) updateNotice(repo string) string {
 	return ""
 }
 
-// waitNotice says which files sync leaves for later, and why.
-func (s gitStatus) waitNotice() string {
-	if len(s.conflicts) == 0 {
-		return ""
-	}
-	after := "the pull"
-	if s.merging {
-		after = "the merge"
-	}
-	if len(s.conflicts) == 1 {
-		return fmt.Sprintf("%q waits for %s", s.conflicts[0], after)
-	}
-	return fmt.Sprintf("%d files wait for %s, like %q. the rest sync now", len(s.conflicts), after, s.conflicts[0])
-}
-
 func (s gitStatus) pushNotice() string {
 	if !s.needsPush() {
 		return ""

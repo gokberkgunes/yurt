@@ -339,7 +339,13 @@ func (a *App) reviewSync() {
 		return
 	}
 	// Ask once. Saying no syncs the plain files and leaves the locked ones.
-	unlock := func() { a.unlock(a.reviewSync) }
+	unlock := func() {
+		if _, err := os.Stat(a.keyPath); errors.Is(err, os.ErrNotExist) {
+			a.fail(fmt.Errorf("restore the original key to %s before unlocking", a.keyPath))
+			return
+		}
+		a.unlock(a.reviewSync)
+	}
 	skip := func() { run.show(a) }
 	a.push(&confirmView{
 		lines: []string{"Locked: " + strings.Join(locked, ", "), "Unlock? [Y/n]"},

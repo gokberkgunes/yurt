@@ -25,6 +25,9 @@ func encPreview(a *App, files []state.Entry, sel int) []term.Line {
 		infoRow("State", keyState, st),
 		infoRow("Files", fmt.Sprintf("%d encrypted", len(files)), term.Plain),
 	}
+	if a.st.LegacyVault {
+		info = append(info, term.Text(" Old paths. Use V on the original computer.", sYellow))
+	}
 	if sel >= 0 && sel < len(files) {
 		e := files[sel]
 		where := filepath.Join(a.st.M.Short(a.st.M.Repo), e.Rel)
@@ -61,6 +64,15 @@ func (a *App) encryptionKey(k string) {
 		a.st.Key = nil
 		a.rescan()
 		a.say("locked")
+	case k == "V" && a.st.LegacyVault:
+		a.confirmYes([]string{"Convert vault paths relative to " + a.st.M.Home + "?", "Use the original home directory.", "Older Yurt versions cannot read the new paths. [y/n]"}, func() {
+			if err := a.st.UpgradeVault(); err != nil {
+				a.fail(err)
+				return
+			}
+			a.rescan()
+			a.say("vault paths updated")
+		})
 	case k == "p" && has:
 		a.unlock(a.changePassphrase)
 	case k == "D" && has:

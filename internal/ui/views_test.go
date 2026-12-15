@@ -344,3 +344,63 @@ func TestHiddenFramesIgnoreTheSecret(t *testing.T) {
 		}
 	}
 }
+
+func TestModeSwitchAndHomeBoundary(t *testing.T) {
+	root := t.TempDir()
+	home := filepath.Join(root, "home")
+	if err := os.Mkdir(home, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(home, "private"), []byte("home"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	a := &App{t: &term.Term{}, st: &state.Store{M: paths.Mapper{Home: home, Repo: t.TempDir()}, L: &fsx.Local{}}, cfgPath: filepath.Join(t.TempDir(), "yurt.conf")}
+	a.setSystem()
+	v := &browserView{dir: root, root: "/", marks: map[string]bool{root: true}}
+	if len(v.list(a, root).entries) != 0 {
+		t.Fatal("home visible in system mode")
+	}
+	if files, err := a.st.Files(root, nil); err != nil || len(files) != 0 {
+		t.Fatalf("system add crossed home: %v %v", files, err)
+	}
+	v.Key(a, "~")
+	if v.dir != root {
+		t.Fatal("~ entered home in system mode")
+	}
+	v.Key(a, "R")
+	if v.dir != home || v.root != home || len(v.marks) != 0 || a.st.System {
+		t.Fatal("browser did not reset on mode switch")
+	}
+}
+
+func TestIgnoreExactAndGlob(t *testing.T) {
+	home := t.TempDir()
+	a := &App{st: &state.Store{M: paths.Mapper{Home: home, Repo: t.TempDir()}, L: &fsx.Local{}}, cfgPath: filepath.Join(t.TempDir(), "yurt.conf")}
+	if err := os.WriteFile(a.cfgPath, []byte("[ignore]\n*.log\n~/demo.log\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	a.toggleIgnore([]string{filepath.Join(home, "demo.log")})
+	if a.st.Ignore.Match("demo.log", false) || !a.st.Ignore.Match("other.log", false) {
+		t.Fatal("explicit rule should become an exception")
+	}
+}
+
+func TestWaitingPathsInPreview(t *testing.T) {
+	a := &App{t: &term.Term{}, st: &state.Store{}, gitStatus: gitStatus{behind: 1, conflicts: gitConflicts{"first", "second", "last"}}}
+	v := &menuView{}
+	got := show(syncPreview(a, 1))
+	for _, path := range a.gitStatus.conflicts {
+		if !strings.Contains(got, path) {
+			t.Errorf("missing %q from %q", path, got)
+		}
+	}
+	v.Draw(a, 100, 4)
+	v.Key(a, "]")
+	if v.previewOffset == 0 {
+		t.Fatal("preview did not scroll")
+	}
+	v.Key(a, "[")
+	if v.previewOffset != 0 {
+		t.Fatal("preview did not return to top")
+	}
+}

@@ -75,6 +75,9 @@ func (l *Local) Stat(p string) (Info, error) {
 		return Info{true, st.IsDir(), st.Mode().Perm(), st.ModTime(), st.Size()}, nil
 	}
 	if errors.Is(err, fs.ErrNotExist) {
+		if st, e := os.Lstat(p); e == nil && st.Mode()&fs.ModeSymlink != 0 {
+			return Info{}, fmt.Errorf("%s: broken symlink, restore its target first", p)
+		}
 		return Info{}, nil
 	}
 	if !l.useSudo(err) {
@@ -121,6 +124,10 @@ func through(p string) string {
 // gets mode. Missing folders are made with dirMode(dir).
 func (l *Local) Write(p string, data []byte, mode fs.FileMode, mtime time.Time, dirMode func(string) fs.FileMode) error {
 	p = through(p)
+	// A link may have become dangling since the scan. Never rename over it.
+	if st, err := os.Lstat(p); err == nil && st.Mode()&fs.ModeSymlink != 0 {
+		return fmt.Errorf("%s: cannot resolve symlink, check its target", p)
+	}
 	err := l.writeDirect(p, data, mode, mtime, dirMode)
 	if err == nil || !l.useSudo(err) {
 		return err

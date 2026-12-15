@@ -83,6 +83,7 @@ type Store struct {
 	recordsChanged bool
 	VaultPath      string           // the vault file, next to the key
 	vault          map[string]vfile // nil while locked
+	LegacyVault    bool             // unlocked archive still contains absolute paths
 }
 
 func (s *Store) repoPath(rel string) string { return filepath.Join(s.M.Repo, rel) }
@@ -138,7 +139,12 @@ func (s *Store) Scan(full bool) ([]Entry, error) {
 		out = append(out, e)
 		return nil
 	})
-	out = append(out, s.vaultEntries(full)...)
+	if verr != nil {
+		// Unlocking again cannot repair an unreadable archive.
+		out = append(out, Entry{Local: s.VaultPath, Vault: true, Enc: true, Status: Broken, Err: verr})
+	} else {
+		out = append(out, s.vaultEntries(full)...)
+	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Local < out[j].Local })
 	return out, errors.Join(err, verr)
 }
@@ -186,6 +192,9 @@ func (s *Store) check(e *Entry, full bool) {
 	}
 	if !info.Exists {
 		e.Status = Missing
+		if e.Enc && s.Key == nil {
+			e.Status = Locked // unlock before offering restore or restore all
+		}
 		return
 	}
 	if info.Dir {
@@ -612,6 +621,9 @@ func (s *Store) Files(local string, managed map[string]Entry) ([]string, error) 
 		}
 		rel, _ := filepath.Rel(root, rp)
 		p := filepath.Join(local, rel)
+		if s.System && p == s.M.Home {
+			return filepath.SkipDir
+		}
 		if _, in := paths.Under(s.M.Repo, p); in {
 			return filepath.SkipDir
 		}

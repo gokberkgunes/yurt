@@ -4,13 +4,17 @@ import (
 	"archive/tar"
 	"bytes"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"os"
+	"path/filepath"
 	"sort"
+	"strings"
 	"time"
 
 	"yurt/internal/fsx"
+	"yurt/internal/paths"
 )
 
 // The vault is one encrypted file holding many files: a tar archive,
@@ -35,10 +39,41 @@ func (s *Store) VaultLocked() bool {
 	return err == nil
 }
 
+// Vault names keep literal filenames, including dots. Only home entries
+// move with the user. Earlier versions stored absolute paths without scope.
+func (s *Store) vaultName(local string) string {
+	if s.LegacyVault {
+		return local // ordinary writes must not silently upgrade an old archive
+	}
+	if rel, ok := paths.Under(s.M.Home, local); ok {
+		return "home/" + rel
+	}
+	return "system" + local
+}
+
+func (s *Store) vaultLocal(name string) (string, error) {
+	if filepath.IsAbs(name) && name != "/" && filepath.Clean(name) == name {
+		return name, nil // legacy: never guess another user's home
+	}
+	scope, rel, ok := strings.Cut(name, "/")
+	if ok && filepath.IsLocal(rel) && rel != "." && filepath.Clean(rel) == rel {
+		switch scope {
+		case "home":
+			return filepath.Join(s.M.Home, rel), nil
+		case "system":
+			if s.M.IsSystem("/" + rel) {
+				return "/" + rel, nil
+			}
+		}
+	}
+	return "", fmt.Errorf("invalid vault path %q", name)
+}
+
 // loadVault reads the vault, if the key is unlocked. A missing vault is
 // empty.
 func (s *Store) loadVault() error {
 	s.vault = nil
+	s.LegacyVault = false
 	if s.Key == nil || s.VaultPath == "" {
 		return nil
 	}
@@ -55,6 +90,7 @@ func (s *Store) loadVault() error {
 		return err
 	}
 	m := map[string]vfile{}
+	legacy := false
 	tr := tar.NewReader(bytes.NewReader(plain))
 	for {
 		h, err := tr.Next()
@@ -64,13 +100,22 @@ func (s *Store) loadVault() error {
 		if err != nil {
 			return err
 		}
+		local, err := s.vaultLocal(h.Name)
+		if err != nil {
+			return err
+		}
+		if _, exists := m[local]; exists {
+			return fmt.Errorf("duplicate vault path %q", local)
+		}
+		legacy = legacy || filepath.IsAbs(h.Name)
 		data, err := io.ReadAll(tr)
 		if err != nil {
 			return err
 		}
-		m[h.Name] = vfile{data, fs.FileMode(h.Mode).Perm(), h.ModTime}
+		m[local] = vfile{data, fs.FileMode(h.Mode).Perm(), h.ModTime}
 	}
 	s.vault = m
+	s.LegacyVault = legacy
 	return nil
 }
 
@@ -89,7 +134,7 @@ func (s *Store) saveVault() error {
 	tw := tar.NewWriter(&buf)
 	for _, n := range names {
 		f := s.vault[n]
-		h := &tar.Header{Name: n, Mode: int64(f.mode), ModTime: f.mtime, Size: int64(len(f.data)),
+		h := &tar.Header{Name: s.vaultName(n), Mode: int64(f.mode), ModTime: f.mtime, Size: int64(len(f.data)),
 			Typeflag: tar.TypeReg, Format: tar.FormatPAX} // PAX keeps exact times
 		if err := tw.WriteHeader(h); err != nil {
 			return err
@@ -106,6 +151,22 @@ func (s *Store) saveVault() error {
 		return err
 	}
 	return fsx.WriteAtomic(s.VaultPath, data, fsx.AtomicWriteOptions{CreateParents: true})
+}
+
+// UpgradeVault rereads the archive so a stale screen cannot overwrite newer entries.
+func (s *Store) UpgradeVault() error {
+	if err := s.loadVault(); err != nil {
+		return err
+	}
+	if !s.LegacyVault {
+		return errors.New("no legacy vault to upgrade")
+	}
+	s.LegacyVault = false
+	if err := s.saveVault(); err != nil {
+		s.LegacyVault = true
+		return err
+	}
+	return nil
 }
 
 // vaultEntries lists the vault's files for a scan. A locked vault shows

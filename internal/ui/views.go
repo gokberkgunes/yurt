@@ -589,6 +589,9 @@ func (v *browserView) list(a *App, dir string) dirListing {
 	kept := ents[:0]
 	for _, e := range ents {
 		p := filepath.Join(dir, e.Name())
+		if a.st.System && p == a.st.M.Home {
+			continue
+		}
 		if (v.only != nil && !v.only[p]) || (v.hideDot && strings.HasPrefix(e.Name(), ".")) {
 			continue
 		}
@@ -915,7 +918,9 @@ func (v *browserView) Key(a *App, k string) {
 			a.openDiff(e)
 		}
 	case "~":
-		v.open(a, a.st.M.Home, "")
+		if !a.st.System {
+			v.open(a, a.st.M.Home, "")
+		}
 	case " ":
 		if cur == nil {
 			return
@@ -950,7 +955,11 @@ func (v *browserView) Key(a *App, k string) {
 		v.marks = nil
 		confirmRemove(a, es)
 	case "R":
+		old := a.st.System
 		a.enterSystem()
+		if old != a.st.System {
+			*v = *newBrowser(a, v.kind)
+		}
 	}
 }
 

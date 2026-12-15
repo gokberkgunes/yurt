@@ -18,7 +18,11 @@ import (
 
 // menuView is the main page: the menu on the left, a preview of the
 // selected item on the right.
-type menuView struct{ c cursor }
+type menuView struct {
+	c             cursor
+	previewOffset int
+	previewLimit  int
+}
 
 type menuItem struct {
 	label string
@@ -110,8 +114,8 @@ func syncPreview(a *App, rows int) []term.Line {
 	if notice := a.gitStatus.updateNotice(a.repoShort()); notice != "" {
 		out = append(out, term.Text(" "+notice, sRed))
 	}
-	if notice := a.gitStatus.waitNotice(); notice != "" {
-		out = append(out, term.Text(" "+notice, sDim))
+	for _, path := range a.gitStatus.conflicts {
+		out = append(out, term.Text(fmt.Sprintf(" waiting for Git  %q", path), sDim))
 	}
 	if notice := a.gitStatus.pushNotice(); notice != "" {
 		out = append(out, term.Text(" "+notice, sGreen))
@@ -149,19 +153,30 @@ func (v *menuView) Draw(a *App, w, h int) []term.Line {
 	if it := items[v.c.Index]; it.prev != nil {
 		right = it.prev(a, rows)
 	}
-	return frame(a, w, h, "yurt", left, right)
+	v.previewLimit = max(0, len(right)-rows)
+	v.previewOffset = min(v.previewOffset, v.previewLimit)
+	return frame(a, w, h, "yurt", left, right[v.previewOffset:])
 }
 
 func (v *menuView) Hints(a *App) []string {
-	return []string{"j/k: move", "l: open", "s: sync", "q: quit"}
+	hints := []string{"j/k: move", "l: open", "s: sync", "q: quit"}
+	if v.previewLimit > 0 {
+		hints = append(hints, "[/]: scroll preview")
+	}
+	return hints
 }
 
 func (v *menuView) Key(a *App, k string) {
 	items := v.items(a)
 	if v.c.move(k, len(items), page(a)) {
+		v.previewOffset = 0
 		return
 	}
 	switch k {
+	case "[":
+		v.previewOffset = max(0, v.previewOffset-page(a))
+	case "]":
+		v.previewOffset = min(v.previewLimit, v.previewOffset+page(a))
 	case "s":
 		a.sync()
 	case "enter", "l", "right":
@@ -238,6 +253,12 @@ func (a *App) toggleIgnore(ps []string) {
 		switch {
 		case c.HasIgnore(pat): // our line: take it out
 			err = config.SetIgnore(a.cfgPath, pat, false)
+			if err == nil {
+				a.conf()
+				if a.st.Ignore.Match(a.st.IgnoreRel(p), dir) {
+					err = config.SetIgnore(a.cfgPath, "!"+pat, true)
+				}
+			}
 		case c.HasIgnore("!" + pat): // our exception: take it out, ignored again
 			err = config.SetIgnore(a.cfgPath, "!"+pat, false)
 		case a.st.Ignore.Match(a.st.IgnoreRel(p), dir): // ignored by another line
