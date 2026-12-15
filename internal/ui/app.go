@@ -274,6 +274,11 @@ func (a *App) conf() config.Config {
 		a.fail(err)
 		return a.cfg
 	}
+	a.applyConfig(c)
+	return c
+}
+
+func (a *App) applyConfig(c config.Config) {
 	a.cfg = c
 	a.st.Ignore = paths.NewIgnore(c.Ignore)
 	a.st.MtimeFrom = c.MtimeFrom
@@ -289,7 +294,6 @@ func (a *App) conf() config.Config {
 	if c.Computer == "" {
 		a.st.Computer = config.HostName(a.host)
 	}
-	return c
 }
 
 // copyDir is where template_copies keeps this computer's version of
@@ -319,7 +323,7 @@ func (a *App) rescan() { a.scan(false) }
 
 // scan reads the state again. full reads every file.
 func (a *App) scan(full bool) {
-	a.conf()
+	a.loadProfiles()
 	a.gen++
 	e, err := a.st.Scan(full)
 	a.entries = e

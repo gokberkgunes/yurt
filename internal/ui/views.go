@@ -158,9 +158,9 @@ func (v *listView) Hints(a *App) []string {
 
 func (v *browserView) Hints(a *App) []string {
 	if len(v.marks) > 0 {
-		return []string{"a: add", "e: encrypt", "E: vault", "d: remove", "i: ignore", "u: unselect", "esc: back"}
+		return []string{"a: add", "e: encrypt", "E: vault", "d: remove", "p: profile", "i: ignore", "u: unselect", "esc: back"}
 	}
-	return []string{"space: select", "a: add", "e: encrypt", "E: vault", "d: remove", "i: ignore", "/: find", "z: show/hide", "esc: back"}
+	return []string{"space: select", "a: add", "e: encrypt", "E: vault", "d: remove", "p: profile", "i: ignore", "/: find", "z: show/hide", "esc: back"}
 }
 
 // KeyMenu lists what can follow z.
@@ -430,7 +430,11 @@ func confirmRemove(a *App, es []state.Entry) {
 	if len(es) == 1 {
 		q = fmt.Sprintf("Remove %s from repo? [y/n]", a.st.M.Short(es[0].Local))
 	}
+	before := a.st.Profiles
 	a.confirmYes([]string{q}, func() {
+		if !a.profilesCurrent(before) {
+			return
+		}
 		n := 0
 		var first error
 		for _, e := range es {
@@ -825,8 +829,15 @@ func (v *browserView) addSelection(a *App, targets []string, mode state.AddMode)
 		return
 	}
 	run := func() {
+		before := a.st.Profiles
+		if !a.profilesCurrent(before) {
+			return
+		}
 		plan := a.st.PlanAdd(targets, a.managed())
 		add := func(mode state.AddMode) {
+			if !a.profilesCurrent(before) {
+				return
+			}
 			n, err := a.st.ApplyAdd(plan, mode, a.managed())
 			v.marks = nil
 			a.rescan()
@@ -936,6 +947,8 @@ func (v *browserView) Key(a *App, k string) {
 		v.c.move("j", len(v.items), page(a))
 	case "u":
 		v.marks = nil
+	case "p":
+		a.assignProfiles(v.targets(p))
 	case "i":
 		if ts := v.targets(p); len(ts) > 0 {
 			v.marks = nil

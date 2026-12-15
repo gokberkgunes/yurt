@@ -13,6 +13,7 @@ install Git and use a Git checkout as your repository.
 | Restore a deletion or stop tracking a file | [Missing files and removal](#missing-files-and-removal) |
 | Share files or set up another computer | [Using Git](#using-git) |
 | Keep edits from both computers | [Merging changes](#merging-changes) |
+| Choose which files belong on each computer | [Profiles](#profiles) |
 | Use different settings on each computer | [Templates](#templates) |
 | Store secrets or transfer a key | [Encryption and the vault](#encryption-and-the-vault) |
 | Manage files under /etc | [System files](#system-files) |
@@ -152,7 +153,15 @@ The `-u` sets the upstream branch that Yurt checks for incoming commits.
 
 ### Set up another computer
 
-Install Yurt and clone into an empty or absent repository directory.
+If you have no sudo access, build from source and install under your home
+directory. Run `~/.local/bin/yurt` if that directory is outside your `PATH`.
+
+```sh
+make
+make install PREFIX="$HOME/.local" CONFDIR="${XDG_CONFIG_HOME:-$HOME/.config}/yurt"
+```
+
+Once Yurt is installed, clone into an empty or absent repository directory.
 If it already contains files, inspect them before proceeding.
 
 ```sh
@@ -163,7 +172,8 @@ git clone URL "${XDG_DATA_HOME:-$HOME/.local/share}/yurt"
    and any vault separately. [Convert older vaults](#moving-a-vault)
    before the move. For [templates](#templates), check the computer name
    before restoring files.
-2. Run `yurt` and choose **Sync**. Unlock encrypted files when prompted.
+2. Run `yurt`. If you use [profiles](#profiles), select them **before**
+   opening **Sync**. Unlock encrypted files when prompted.
    Press `R` at the first missing file to restore the remaining missing
    files in this review. Check the summary for skips or failures.
 3. Review files that already exist. For example, if the new computer
@@ -213,6 +223,69 @@ has no effect.
 With no sync record, Yurt uses timestamps to label files **local newer**,
 **repo newer** or **differ** (same time, different contents). You still
 choose which copy to keep.
+
+## Profiles
+
+Suppose you want the same shell and editor everywhere, a window manager
+only at home and job scripts only on the cluster. Open **Profiles** and
+press `e` to create `.yurt` at the root of your repository.
+
+```ini
+[terminal]
+~/.bashrc
+~/.config/nvim/
+
+[desktop]
+~/.config/sway/
+
+[hpc]
+~/jobs/*.sbatch
+```
+
+Use local paths. Start home paths with `~/` and system paths with `/`.
+A trailing slash includes a directory's contents. Use `*` within a name
+or `**` to span directories. Commit `.yurt` with your files.
+
+On each computer, open **Profiles** before the first **Sync**. Press `l`
+to see stored files that match the highlighted profile in the current
+mode. Press `h` to go back.
+Use **Space** to select one or more profiles. Yurt saves the selection
+in that computer's `yurt.conf`, so keep this file local.
+
+| Computer | Setting in `yurt.conf` |
+| --- | --- |
+| Home | `profiles = terminal desktop` |
+| Work | `profiles = terminal` |
+| Cluster | `profiles = terminal hpc` |
+
+A file needs to match just one selected profile. **Sync**, including
+restore with `R`, skips everything else. Turning a profile off leaves
+existing copies in place. Turning off the last one selects no files
+(`profiles = -`). Press `a` to return to the default, all files
+(`profiles =`), including files outside every profile.
+
+To assign more paths, open **Add files**, highlight a file or mark
+several, then press `p`. Choose a profile and confirm with `Enter` and
+`y`. This saves the paths in `.yurt`. To store new files, select the
+profile on this computer and [add them as usual](#your-first-sync).
+
+Git still transfers the whole repository. Anyone with a clone can read
+the paths in `.yurt`. Leave private vault names out of it.
+
+### Different settings in a shared file
+
+Use a [template](#templates) when only a few lines differ. For example,
+put this block in the repository copy of `.bashrc`.
+
+```sh
+#yurt @hpc
+alias jobsme='squeue -u "$USER"'
+#yurt
+```
+
+Only computers with `hpc` selected get the alias. After switching profiles,
+review the diff in **Sync** and press `r` to use the new rendering.
+The default all-files setting activates no `@profile` tags.
 
 ## Templates
 
@@ -411,13 +484,15 @@ syncing, the contents match and there's nothing to review.
 By default, Yurt skips that comparison when both the modification time
 and size match. For encrypted files, the quick check uses only the time.
 For templates, the size can come from a saved local rendering.
+If the selected profile names differ from those at the file's last sync,
+Yurt checks the contents even when the time and size match.
 When Yurt compares contents, it decrypts encrypted copies and renders
 templates for this computer first.
 
 If a tool preserves timestamps, a same-size edit can go unnoticed.
 Setting `trust_mtime = false` under `[sync]` makes **Sync** compare ordinary
-dotfiles even when their time and size match. Startup and browsing still
-use the quick check.
+dotfiles even when their time and size match. This setting leaves the quick check
+enabled during startup and browsing.
 
 To avoid rereading large files on every sync, the default exceptions
 keep the quick check for files over 5 MiB, binary files and files ending

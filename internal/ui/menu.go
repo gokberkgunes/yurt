@@ -63,6 +63,7 @@ func (v *menuView) items(a *App) []menuItem {
 		{label: "Add files", do: func(a *App) { a.push(newBrowser(a, browseAll)) }, prev: func(a *App, rows int) []term.Line {
 			return (&browserView{}).defaults(a).dirPreview(a, a.startDir(), rows)
 		}},
+		{label: "Profiles", do: func(a *App) { a.rescan(); a.push(&profileView{}) }, prev: profilePreview},
 		{label: "Encryption", do: func(a *App) { a.push(&listView{encryption: true}) }, prev: func(a *App, rows int) []term.Line {
 			return encPreview(a, (&listView{encryption: true}).files(a), -1)
 		}},
@@ -101,6 +102,9 @@ func statusPreview(a *App, rows int) []term.Line {
 
 // syncPreview lists what a sync would go through.
 func syncPreview(a *App, rows int) []term.Line {
+	if a.st.ProfileErr != nil {
+		return textLines([]string{a.st.ProfileErr.Error()})
+	}
 	if a.gitFetch != nil {
 		return textLines([]string{gitFetchingMessage})
 	}

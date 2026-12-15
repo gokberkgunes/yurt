@@ -64,11 +64,11 @@ func Has(b []byte, mode string) bool {
 
 // Render is the text computer gets from a repo file. mode is block, line
 // or both.
-func Render(src []byte, computer, mode string) []byte {
+func Render(src []byte, computer, mode string, profiles ...string) []byte {
 	if !maybe(src) {
 		return src
 	}
-	f := parse(string(src), computer, mode)
+	f := parse(string(src), computer, mode, profiles...)
 	if !f.marks {
 		return src
 	}
@@ -78,7 +78,7 @@ func Render(src []byte, computer, mode string) []byte {
 // Fold puts computer's edited text back into the repo file. A local file
 // with #yurt lines becomes the repo file, unless the repo file has some
 // already. The result always renders back to local.
-func Fold(src, local []byte, computer, mode string) ([]byte, error) {
+func Fold(src, local []byte, computer, mode string, profiles ...string) ([]byte, error) {
 	if Has(local, mode) {
 		if Has(src, mode) {
 			return nil, errMarks
@@ -88,12 +88,12 @@ func Fold(src, local []byte, computer, mode string) ([]byte, error) {
 	if !maybe(src) {
 		return local, nil
 	}
-	f := parse(string(src), computer, mode)
+	f := parse(string(src), computer, mode, profiles...)
 	if !f.marks {
 		return local, nil
 	}
 	out := []byte(f.fold(string(local)))
-	if !bytes.Equal(Render(out, computer, mode), local) {
+	if !bytes.Equal(Render(out, computer, mode, profiles...), local) {
 		return nil, errFit
 	}
 	return out, nil
@@ -112,7 +112,7 @@ func split(s string) (ls []string, nl bool) {
 
 func okNames(ns []string) bool {
 	for _, n := range ns {
-		if n != "*" && !config.ValidName(n) {
+		if n != "*" && !config.ValidName(strings.TrimPrefix(n, "@")) {
 			return false
 		}
 	}
@@ -160,7 +160,7 @@ func has(ns []string, n string) bool {
 	return false
 }
 
-func parse(src, computer, mode string) file {
+func parse(src, computer, mode string, profiles ...string) file {
 	var f file
 	ls, nl := split(src)
 	f.nl = nl
@@ -196,17 +196,28 @@ func parse(src, computer, mode string) file {
 		}
 		f.lines = append(f.lines, l)
 	}
-	// A choice gives a computer the lines that name it; if none do, the
-	// lines for *.
+	// Include each matching section once, in file order. The wildcard is
+	// a fallback for the whole choice, including consecutive line tags.
+	matches := func(names []string) bool {
+		if computer != "" && has(names, computer) {
+			return true
+		}
+		for _, profile := range profiles {
+			if has(names, "@"+profile) {
+				return true
+			}
+		}
+		return false
+	}
 	named := make([]bool, len(f.last))
 	for _, l := range f.lines {
-		if (l.kind == marker || l.kind == tagged) && l.group >= 0 && computer != "" && has(l.names, computer) {
+		if l.group >= 0 && len(l.names) > 0 && matches(l.names) {
 			named[l.group] = true
 		}
 	}
 	pick := func(names []string, g int) bool {
 		if named[g] {
-			return has(names, computer)
+			return matches(names)
 		}
 		return has(names, "*")
 	}

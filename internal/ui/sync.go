@@ -11,6 +11,7 @@ import (
 
 	"github.com/gokberkgunes/belgi/term"
 
+	"yurt/internal/config"
 	"yurt/internal/diff"
 	"yurt/internal/merge"
 	"yurt/internal/state"
@@ -294,12 +295,13 @@ func (v *diffView) Key(a *App, k string) {
 // ---- sync ----
 
 type syncRun struct {
-	queue   []state.Entry
-	i       int
-	ok      int
-	fail    int
-	first   error
-	skipped int // locked files left out
+	profiles config.Profiles
+	queue    []state.Entry
+	i        int
+	ok       int
+	fail     int
+	first    error
+	skipped  int // locked files left out
 }
 
 func (a *App) sync() {
@@ -319,6 +321,9 @@ func (a *App) sync() {
 
 func (a *App) reviewSync() {
 	a.scan(!a.conf().TrustMtime)
+	if a.st.ProfileErr != nil {
+		return
+	}
 	var queue []state.Entry
 	var locked []string
 	for _, e := range a.entries {
@@ -333,7 +338,7 @@ func (a *App) reviewSync() {
 			queue = append(queue, e)
 		}
 	}
-	run := &syncRun{queue: queue, skipped: len(locked)}
+	run := &syncRun{profiles: a.st.Profiles, queue: queue, skipped: len(locked)}
 	if len(locked) == 0 {
 		run.show(a)
 		return
@@ -424,6 +429,10 @@ func (r *syncRun) next(a *App) {
 }
 
 func (r *syncRun) key(a *App, e state.Entry, k string) {
+	if k != "h" && k != "esc" && !a.profilesCurrent(r.profiles) {
+		a.pop()
+		return
+	}
 	missing := e.Status == state.Missing
 	switch k {
 	case "l":
@@ -464,6 +473,10 @@ func (r *syncRun) key(a *App, e state.Entry, k string) {
 		if !changed {
 			return
 		}
+		if !a.profilesCurrent(r.profiles) {
+			a.pop()
+			return
+		}
 		r.do(a.st.UseBoth(e, data))
 	case "m":
 		if e.Status != state.Merged && e.Status != state.Conflict {
@@ -475,6 +488,10 @@ func (r *syncRun) key(a *App, e state.Entry, k string) {
 			return
 		}
 		if !done {
+			return
+		}
+		if !a.profilesCurrent(r.profiles) {
+			a.pop()
 			return
 		}
 		r.do(a.st.UseBoth(e, data))

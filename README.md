@@ -9,7 +9,7 @@ The file browser takes inspiration from [lf](https://github.com/gokcehan/lf)
 and the approach to dotfiles from [chezmoi](https://www.chezmoi.io/).
 
 **[User guide](doc/guide.md)** · [First sync](doc/guide.md#your-first-sync) ·
-[Templates](doc/guide.md#templates) · [Encryption](doc/guide.md#encryption-and-the-vault) ·
+[Profiles](doc/guide.md#profiles) · [Templates](doc/guide.md#templates) · [Encryption](doc/guide.md#encryption-and-the-vault) ·
 [Sample config](doc/yurt.conf)
 
 ![Yurt showing the files waiting for review](doc/screenshot.png)

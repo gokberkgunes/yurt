@@ -355,7 +355,9 @@ Copy over any key and vault you use (see
 .BR ENCRYPTION ).
 Run
 .B yurt
-and open
+and select any
+.B Profiles
+before opening
 .BR Sync .
 Unlock encrypted files when prompted.
 Press
@@ -481,6 +483,57 @@ It refuses to run as root and uses
 .B sudo
 for file operations that need elevated privileges.
 Directory listings still use your normal permissions.
+.SH PROFILES
+To share shell settings everywhere and keep job scripts on the cluster,
+open
+.B Profiles
+and press
+.B e
+to edit
+.I .yurt
+in the repository root.
+Commit this file with your dotfiles.
+.PP
+.nf
+    [terminal]
+    ~/.bashrc
+    ~/.config/nvim/
+
+    [hpc]
+    ~/jobs/*.sbatch
+.fi
+.PP
+Use local paths starting with ~/ for home files or / for system files.
+A trailing slash matches a directory and its contents.
+Use * within a name or ** to span directories.
+Profile names start with a lowercase ASCII letter or digit.
+The rest may also contain hyphens and underscores.
+.PP
+Press
+.B l
+to list matching repository files in the current mode and
+.B h
+to return.
+Press
+.B Space
+to toggle a profile on this computer.
+Select terminal everywhere and add hpc on the cluster.
+Yurt saves the selection in
+.IR yurt.conf .
+Keep that file local.
+.PP
+A file is in scope if any selected profile matches it.
+Adding a directory, syncing, restoring and removing files respect this selection.
+Turning a profile off leaves existing copies in place.
+Turning off the last profile selects no files.
+Press
+.B a
+to return to all files, including those outside every profile.
+.PP
+Git still shares the entire repository.
+Anyone with a clone can read the paths in
+.IR .yurt .
+Omit private vault names.
 .SH TEMPLATES
 Suppose your laptop needs a larger terminal font than your desktop.
 You can keep both settings in one repository file.
@@ -508,7 +561,12 @@ The desktop gets the same two lines with size 14.
 Each
 .B #yurt
 followed by a name starts a section for that computer.
-List several names separated by spaces to share a section.
+Use a name prefixed with @ to match a selected profile.
+For example,
+.B #yurt @hpc
+starts a section for the hpc profile.
+List several names separated by spaces to match any of them.
+Yurt includes each matching section once, in file order.
 Use
 .B #yurt *
 for computers with no matching section in the block.
@@ -591,6 +649,12 @@ Scroll a long menu preview up or down by one page.
 .BR b ", " E ", " R
 From Status, open the browser, open Encryption or switch modes, respectively.
 .SS File browser
+.TP
+.B p
+Assign the highlighted or marked paths to a profile.
+Choose the profile with Enter and confirm with y.
+This updates .yurt only.
+Use the usual add keys to store new files.
 .TP 12
 .BR Space ", " u
 Toggle selection and move down, or clear all selections.
@@ -684,6 +748,15 @@ Set a name explicitly for localhost or an invalid hostname.
 Start with an ASCII letter or digit.
 The rest may also contain hyphens and underscores.
 .TP
+.B profiles =
+Space-separated profile names from
+.IR .yurt .
+Leave empty for all files with no active profile tags.
+Use
+.B \-
+for no files.
+An unknown name stops the scan until you correct the selection or rules.
+.TP
 .B hints = true
 Set to
 .B false
@@ -725,6 +798,8 @@ If both match, Yurt skips the comparison.
 For templates, the size of the saved local rendering can also match.
 For encrypted files, only the modification time determines whether
 to skip the comparison.
+If the selected profile names differ from those at the file's last sync,
+Yurt checks contents even when the time and size match.
 .PP
 For example, changing font=14 to font=16 leaves the file size unchanged.
 Yurt detects the edit when your editor updates the modification time.
@@ -735,7 +810,7 @@ If a tool preserves modification times, set this to
 .B false
 to compare contents even when times and sizes match.
 The three exceptions below still allow the quick check.
-Startup and browsing always use the quick check.
+This setting does not disable the quick check during startup or browsing.
 .TP
 .B trust_mtime_over_mb = 5
 Allow the quick check for files larger than this many MiB.
@@ -821,6 +896,9 @@ The repository defaults to
 when
 .B XDG_DATA_HOME
 is unset, empty or relative.
+.TP
+.I $XDG_DATA_HOME/yurt/.yurt
+Optional shared profile rules.
 .TP
 .I $XDG_CONFIG_HOME/yurt/
 Contains

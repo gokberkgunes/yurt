@@ -35,6 +35,7 @@ type synced struct {
 	// The local file's size and time when fp was taken. While they
 	// stay the same, a scan needn't take the fingerprint again.
 	size, mtime int64
+	profiles    string // active names when the local copy was last synchronized
 }
 
 // syncedPath is the record file. Like template copies, it names the
@@ -70,14 +71,17 @@ func (s *Store) loadSynced() {
 	sc := bufio.NewScanner(bytes.NewReader(data))
 	for sc.Scan() {
 		f := strings.Fields(sc.Text())
-		if len(f) != 5 && len(f) != 3 { // 3: from before sizes and times
+		if len(f) != 6 && len(f) != 5 && len(f) != 3 { // 3: from before sizes and times
 			continue
 		}
 		r := synced{fp: f[1]}
 		if f[2] != "-" {
 			r.blob = f[2]
 		}
-		if len(f) == 5 {
+		if len(f) == 6 {
+			r.profiles = f[5]
+		}
+		if len(f) >= 5 {
 			r.size, _ = strconv.ParseInt(f[3], 10, 64)
 			r.mtime, _ = strconv.ParseInt(f[4], 10, 64)
 		}
@@ -97,7 +101,11 @@ func (s *Store) saveSynced() {
 		if blob == "" {
 			blob = "-"
 		}
-		fmt.Fprintf(&b, "%s %s %s %d %d\n", k, r.fp, blob, r.size, r.mtime)
+		fmt.Fprintf(&b, "%s %s %s %d %d", k, r.fp, blob, r.size, r.mtime)
+		if r.profiles != "" {
+			fmt.Fprintf(&b, " %s", r.profiles)
+		}
+		b.WriteByte('\n')
 	}
 	mode := fs.FileMode(0o600)
 	if fsx.WriteAtomic(p, b.Bytes(), fsx.AtomicWriteOptions{Mode: &mode, CreateParents: true}) == nil {
@@ -138,7 +146,7 @@ func (s *Store) record(e Entry, text []byte, blob string, mtime time.Time) {
 	if ok && old.fp == fp && blob == "" {
 		blob = old.blob
 	}
-	r := synced{fp, blob, int64(len(text)), mtime.UnixNano()}
+	r := synced{fp, blob, int64(len(text)), mtime.UnixNano(), s.profileNames()}
 	if ok && old == r {
 		return
 	}
@@ -146,11 +154,19 @@ func (s *Store) record(e Entry, text []byte, blob string, mtime time.Time) {
 	s.recordsChanged = true
 }
 
+func (s *Store) profileNames() string { return strings.Join(s.Profiles.Active, ",") }
+
+// A change of profiles can change a template without changing either
+// timestamp or size. Compare once before trusting metadata again.
+func (s *Store) sameProfiles(e Entry) bool {
+	return s.records[syncedKey(e)].profiles == s.profileNames()
+}
+
 // fresh reports whether a file's record was taken at this size and time,
 // so its fingerprint needn't be taken again.
 func (s *Store) fresh(e Entry, size int64, mtime time.Time) bool {
 	r, ok := s.records[syncedKey(e)]
-	return ok && r.size == size && r.mtime == mtime.UnixNano()
+	return ok && r.profiles == s.profileNames() && r.size == size && r.mtime == mtime.UnixNano()
 }
 
 // synced records a file as the sync just left it, keeping its repo file

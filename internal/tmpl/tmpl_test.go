@@ -192,3 +192,26 @@ func TestFoldRandom(t *testing.T) {
 		}
 	}
 }
+
+func TestProfileSections(t *testing.T) {
+	src := []byte("top\n#yurt @terminal @science\nshell\n#yurt @hpc\ncluster\n#yurt desk\nlocal\n#yurt *\nother\n#yurt\nend\n")
+	for _, tc := range []struct {
+		computer string
+		profiles []string
+		want     string
+	}{
+		{"desk", []string{"hpc", "terminal", "science"}, "top\nshell\ncluster\nlocal\nend\n"},
+		{"node", []string{"terminal"}, "top\nshell\nend\n"},
+		{"node", nil, "top\nother\nend\n"},
+	} {
+		if got := string(Render(src, tc.computer, "both", tc.profiles...)); got != tc.want {
+			t.Errorf("%q", got)
+		}
+	}
+	for _, input := range []string{string(src), "top\nshell #yurt @terminal\nother #yurt *\nend\n"} {
+		got, err := Fold([]byte(input), []byte("top\nedited\nend\n"), "node", "both", "terminal")
+		if err != nil || string(got) != strings.Replace(input, "shell", "edited", 1) {
+			t.Errorf("fold %s: %v", got, err)
+		}
+	}
+}

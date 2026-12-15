@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"yurt/internal/config"
 	"yurt/internal/crypt"
 	"yurt/internal/fsx"
 	"yurt/internal/paths"
@@ -53,11 +54,13 @@ type Entry struct {
 
 // Store ties everything together.
 type Store struct {
-	M      paths.Mapper
-	L      *fsx.Local
-	Key    *crypt.Key
-	Ignore paths.Ignore
-	System bool // system mode
+	M          paths.Mapper
+	L          *fsx.Local
+	Key        *crypt.Key
+	Ignore     paths.Ignore
+	Profiles   config.Profiles
+	ProfileErr error
+	System     bool // system mode
 	// Computer is this computer's name, "" while unknown.
 	Computer string
 	// MtimeFrom is the side whose time is copied when both sides match
@@ -96,18 +99,25 @@ func (s *Store) IgnoreRel(local string) string {
 	return local
 }
 
-// Scan reads the repo and compares every file. With full false, a file
-// whose two sides have the same time (and size, if not encrypted) counts
-// as same without being read.
-func (s *Store) Scan(full bool) ([]Entry, error) {
-	if err := os.MkdirAll(s.M.Repo, 0o700); err != nil {
-		return nil, err
+// InScope only examines the path. Inactive files must never be read or
+// have their timestamps updated during a scan.
+func (s *Store) InScope(local string) bool {
+	return s.ProfileErr == nil && s.Profiles.Includes(s.IgnoreRel(local))
+}
+
+func (s *Store) checkScope(local string) error {
+	if s.ProfileErr != nil {
+		return s.ProfileErr
 	}
-	verr := s.loadVault()
-	s.loadSynced()
-	defer s.saveSynced()
-	var out []Entry
-	err := filepath.WalkDir(s.M.Repo, func(p string, d fs.DirEntry, err error) error {
+	if !s.InScope(local) {
+		return fmt.Errorf("%s is outside active profiles. Press p to assign it", s.M.Short(local))
+	}
+	return nil
+}
+
+// walkRepository maps stored names without reading file contents.
+func (s *Store) walkRepository(yield func(Entry)) error {
+	return filepath.WalkDir(s.M.Repo, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return nil
 		}
@@ -124,20 +134,38 @@ func (s *Store) Scan(full bool) ([]Entry, error) {
 			return nil
 		}
 		rel, _ := filepath.Rel(s.M.Repo, p)
-		e := Entry{Rel: rel}
 		local, enc, system, err := s.M.ToLocal(rel)
 		if err != nil {
-			e.Local, e.Status, e.Err = rel, Broken, err
-			out = append(out, e)
-			return nil
+			yield(Entry{Rel: rel, Local: rel, Status: Broken, Err: err})
+		} else if system == s.System {
+			yield(Entry{Rel: rel, Local: local, Enc: enc, System: system})
 		}
-		if system != s.System { // each mode shows its own files
-			return nil
-		}
-		e.Local, e.Enc, e.System = local, enc, system
-		s.check(&e, full)
-		out = append(out, e)
 		return nil
+	})
+}
+
+// Scan reads the repo and compares every file. With full false, a file
+// whose two sides have the same time (and size, if not encrypted) counts
+// as same without being read.
+func (s *Store) Scan(full bool) ([]Entry, error) {
+	if s.ProfileErr != nil {
+		return nil, s.ProfileErr
+	}
+	if err := os.MkdirAll(s.M.Repo, 0o700); err != nil {
+		return nil, err
+	}
+	verr := s.loadVault()
+	s.loadSynced()
+	defer s.saveSynced()
+	var out []Entry
+	err := s.walkRepository(func(e Entry) {
+		if e.Status != Broken {
+			if !s.InScope(e.Local) {
+				return
+			}
+			s.check(&e, full)
+		}
+		out = append(out, e)
 	})
 	if verr != nil {
 		// Unlocking again cannot repair an unreadable archive.
@@ -202,7 +230,7 @@ func (s *Store) check(e *Entry, full bool) {
 		return
 	}
 	e.LocalMod = info.MTime
-	if (!full || s.trusted(*e, info.Size)) && info.MTime.Equal(e.RepoMod) && (e.Enc || info.Size == rsize || info.Size == s.copySize(*e)) {
+	if s.sameProfiles(*e) && (!full || s.trusted(*e, info.Size)) && info.MTime.Equal(e.RepoMod) && (e.Enc || info.Size == rsize || info.Size == s.copySize(*e)) {
 		e.Status = Same
 		// A first scan records each file that matches, but doesn't read
 		// big trusted files for it.
@@ -330,7 +358,9 @@ func (s *Store) Repo(e Entry) ([]byte, error) {
 	return s.render(raw), nil
 }
 
-func (s *Store) render(raw []byte) []byte { return tmpl.Render(raw, s.Computer, s.Template) }
+func (s *Store) render(raw []byte) []byte {
+	return tmpl.Render(raw, s.Computer, s.Template, s.Profiles.Active...)
+}
 
 // rawRepo reads the plain repo content, with every computer's lines.
 func (s *Store) rawRepo(e Entry) ([]byte, error) {
@@ -386,6 +416,9 @@ func (s *Store) dirMode(localDir string) fs.FileMode {
 // UseLocal copies local to repo. In a template, only this computer's
 // lines change.
 func (s *Store) UseLocal(e Entry) error {
+	if err := s.checkScope(e.Local); err != nil {
+		return err
+	}
 	info, err := s.L.Stat(e.Local)
 	if err != nil {
 		return err
@@ -414,7 +447,7 @@ func (s *Store) fold(e Entry, data []byte) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	out, err := tmpl.Fold(raw, data, s.Computer, s.Template)
+	out, err := tmpl.Fold(raw, data, s.Computer, s.Template, s.Profiles.Active...)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %v", filepath.Base(e.Local), err)
 	}
@@ -432,6 +465,9 @@ func (s *Store) settle(local string, raw, data []byte, mode fs.FileMode, mtime t
 
 // UseRepo copies repo to local.
 func (s *Store) UseRepo(e Entry) error {
+	if err := s.checkScope(e.Local); err != nil {
+		return err
+	}
 	mode, mtime, _, err := s.repoStat(e)
 	if err != nil {
 		return err
@@ -450,6 +486,9 @@ func (s *Store) UseRepo(e Entry) error {
 // UseBoth writes the same content to both sides. In a template, only
 // this computer's lines change.
 func (s *Store) UseBoth(e Entry, data []byte) error {
+	if err := s.checkScope(e.Local); err != nil {
+		return err
+	}
 	now := time.Now()
 	mode := fs.FileMode(0o600)
 	if m, _, _, err := s.repoStat(e); err == nil {
@@ -475,6 +514,9 @@ func (s *Store) UseBoth(e Entry, data []byte) error {
 
 // Remove deletes a file from the repo (never the local file).
 func (s *Store) Remove(e Entry) error {
+	if err := s.checkScope(e.Local); err != nil {
+		return err
+	}
 	s.forget(e)
 	s.saveSynced()
 	if e.Vault {
@@ -588,6 +630,9 @@ func (s *Store) ApplyAdd(plan AddPlan, mode AddMode, managed map[string]Entry) (
 // Files is what Add would add: the file, or every file under a folder
 // that isn't ignored or added already.
 func (s *Store) Files(local string, managed map[string]Entry) ([]string, error) {
+	if s.ProfileErr != nil {
+		return nil, s.ProfileErr
+	}
 	local = filepath.Clean(local)
 	if sys := s.M.IsSystem(local); sys != s.System {
 		if sys {
@@ -603,6 +648,9 @@ func (s *Store) Files(local string, managed map[string]Entry) ([]string, error) 
 		return nil, errors.New("not found")
 	}
 	if !info.Dir {
+		if err := s.checkScope(local); err != nil {
+			return nil, err
+		}
 		if _, ok := managed[local]; ok {
 			return nil, errors.New("already added")
 		}
@@ -633,7 +681,7 @@ func (s *Store) Files(local string, managed map[string]Entry) ([]string, error) 
 			}
 			return nil
 		}
-		if _, ok := managed[p]; !ok && !d.IsDir() && isFile(rp, d) {
+		if _, ok := managed[p]; !ok && !d.IsDir() && s.InScope(p) && isFile(rp, d) {
 			out = append(out, p)
 		}
 		return nil
@@ -685,6 +733,9 @@ func secretName(p string) bool {
 }
 
 func (s *Store) addFile(local string, mode AddMode, managed map[string]Entry, reviewedSecret bool) error {
+	if err := s.checkScope(local); err != nil {
+		return err
+	}
 	_, tracked := managed[local]
 	_, vaulted := s.vault[local]
 	if tracked || vaulted {
@@ -766,7 +817,7 @@ func (s *Store) Candidates(entries []Entry) []string {
 		ents, _ := os.ReadDir(d)
 		for _, de := range ents {
 			p := filepath.Join(d, de.Name())
-			if !isFile(p, de) || managed[p] || s.Ignore.Match(s.IgnoreRel(p), false) {
+			if !s.InScope(p) || !isFile(p, de) || managed[p] || s.Ignore.Match(s.IgnoreRel(p), false) {
 				continue
 			}
 			if _, err := s.M.ToRepo(p, false); err == nil {

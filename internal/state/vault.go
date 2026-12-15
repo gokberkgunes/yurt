@@ -172,6 +172,9 @@ func (s *Store) UpgradeVault() error {
 // vaultEntries lists the vault's files for a scan. A locked vault shows
 // as one locked entry.
 func (s *Store) vaultEntries(full bool) []Entry {
+	if s.Profiles.Empty() {
+		return nil
+	}
 	if s.vault == nil {
 		if _, err := os.Stat(s.VaultPath); err != nil || s.VaultPath == "" {
 			return nil
@@ -181,7 +184,7 @@ func (s *Store) vaultEntries(full bool) []Entry {
 	var out []Entry
 	for p := range s.vault {
 		e := Entry{Local: p, Vault: true, Enc: true, System: s.M.IsSystem(p)}
-		if e.System != s.System {
+		if e.System != s.System || !s.InScope(p) {
 			continue
 		}
 		s.check(&e, full)

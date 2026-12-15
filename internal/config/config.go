@@ -18,6 +18,7 @@ import (
 type Config struct {
 	// Computer is this computer's name; "" means the hostname.
 	Computer   string
+	Profiles   []string // empty: all files, "-" alone: no files
 	Ignore     []string // gitignore-like patterns
 	Hints      bool     // key hints on the bottom line
 	TrustMtime bool     // sync skips files with the same time (and size)
@@ -122,6 +123,14 @@ func Load(path string) (Config, error) {
 			c.TrustMtimeFor = nil
 			for _, x := range strings.Fields(strings.ToLower(v)) {
 				c.TrustMtimeFor = append(c.TrustMtimeFor, strings.TrimPrefix(x, "."))
+			}
+		case "profiles":
+			c.Profiles = nil
+			for _, name := range strings.Fields(v) {
+				if v != "-" && !ValidName(name) {
+					return c, bad("invalid profile " + name)
+				}
+				c.Profiles = append(c.Profiles, name)
 			}
 		case "computer":
 			c.Computer = strings.ToLower(v)
