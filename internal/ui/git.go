@@ -81,6 +81,10 @@ func plural(n int, thing string) string {
 // shellPath quotes a path only when a shell would need it.
 func shellPath(p string) string {
 	if strings.ContainsAny(p, " \t\n'\"\\$`;&|<>()*?[]#") {
+		// A quoted tilde would be taken literally by the shell.
+		if rel, ok := strings.CutPrefix(p, "~/"); ok {
+			return "~/" + shellPath(rel)
+		}
 		return "'" + strings.ReplaceAll(p, "'", `'\''`) + "'"
 	}
 	return p

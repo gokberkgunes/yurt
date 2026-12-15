@@ -74,6 +74,14 @@ type App struct {
 	gitErr      error
 }
 
+func repoDir(home string) string {
+	base := os.Getenv("XDG_DATA_HOME")
+	if !filepath.IsAbs(base) {
+		base = filepath.Join(home, ".local", "share")
+	}
+	return filepath.Join(base, "yurt")
+}
+
 // Run starts the TUI.
 func Run() error {
 	home, err := os.UserHomeDir()
@@ -93,7 +101,7 @@ func Run() error {
 
 	a := &App{cfg: cfg, cfgPath: cfgPath, keyPath: filepath.Join(cfgDir, "key.age")}
 	a.st = &state.Store{
-		M:         paths.Mapper{Home: home, Repo: filepath.Join(home, ".local", "share", "yurt")},
+		M:         paths.Mapper{Home: home, Repo: repoDir(home)},
 		L:         &fsx.Local{Auth: a.sudoAuth},
 		Ignore:    paths.NewIgnore(cfg.Ignore),
 		VaultPath: filepath.Join(cfgDir, "vault.age"),

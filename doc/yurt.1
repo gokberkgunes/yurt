@@ -1,687 +1,815 @@
-.TH YURT 1 2026-11-25 yurt "User Commands"
+.TH YURT 1 2026-12-15 yurt "User Commands"
+.nr HY 0
+.ds AD l
 .SH NAME
-yurt \- sync dotfiles and system files with a repo
+yurt \- manage dotfiles and system configuration in a terminal
 .SH SYNOPSIS
 .B yurt
 .SH DESCRIPTION
 .B yurt
-keeps local files and a repo in sync, both ways.
-It is a TUI and takes no arguments.
-Every screen is a list on the left and a preview of the selected
-item on the right.
-.B l
-goes into the item,
-.B h
-or
-.B esc
-goes back.
-Key hints on the bottom line are on unless
-.B hints = false
-is set.
-Changes made outside yurt show when its window gets focus back
-(not in system mode).
-.PP
-Screens:
-.TP
-.B Menu
-The main page: sync, status, tracked, add files, encryption, edit config,
-system or user mode, quit.
-The right side previews each one.
-.TP
-.B Status
-Counts of files by state; on the right, the folders holding that
-state's files.
-.TP
-.B Tracked
-The browser, showing only tracked files and their folders.
-.B d
-removes from the repo,
-.B l
-shows the diff.
-.TP
-.B List
-Files in one state; the diff or the file on the right.
-.TP
-.B Encryption
-Every encrypted file on the left; key file, locked or unlocked,
-and the repo path on the right.
-.TP
-.B Browser
-Your files on the left, a preview on the right.
-Symlinks show as what they point to; a linked folder opens and adds
-like a folder, and writes go through the link.
-.TP
-.B Review
-One change at a time, with its diff.
-.SH KEYS
-.SS Everywhere
-.TP
-.BR j " " k
-Down, up.
-.TP
-.BR g " " G
-Top, bottom.
-.TP
-.BR ctrl\-d " " ctrl\-u
-Half page down, up.
-.TP
-.BR h " " esc
-Back.
-.TP
-.BR q " " ctrl\-c
-Quit now.
-.TP
-.B ctrl\-z
-Stop yurt and go back to the shell.
-.B fg
-brings it back.
-.PP
-While yurt runs another program, such as your editor, sudo or git,
-.B ctrl\-c
-and
-.B ctrl\-\e
-go to that program only, and yurt keeps running.
-.B ctrl\-z
-stops both.
-.SS Status
-.TP
-.BR l " " enter
-Open the list.
-.TP
-.B s
-Open Sync.
-.TP
-.B b
-Browser.
-.TP
-.B E
-Encryption screen.
-.TP
-.B R
-Switch between user and system mode. Entering system mode asks for sudo.
-.SS List and browser
-.TP
-.B h
-Back, or parent folder.
-In the browser, back to the menu from the folder it opened in.
-.TP
-.BR l " " enter
-Open folder, or show the diff.
-.TP
-.B space
-Select or unselect, then move down (browser).
-Selection stays when you change folders.
-.TP
-.B u
-Unselect all (browser).
-.TP
-.B i
-Ignore, or unignore if already ignored.
-If another line ignores it (a glob or a parent folder), a
-.B !
-exception is written instead.
-Writes a line under
-.B [ignore]
-in the config: home paths as
-.BR \(ti/path ,
-folders with a trailing
-.BR / .
-Works on the selection too.
-Ignored items disappear from the browser.
-.TP
-.B /
-Filter the list to names with the typed text, any case (browser).
-With
-.B search_mode = search
-it jumps to the first match instead;
-.BR n " " N
-go to the next and previous match.
-.B enter
-ends typing,
-.B esc
-clears it.
-Changing folders clears it too.
-.TP
-.B z
-Show the keys that can follow (browser).
-.TP
-.B za
-Show or hide files already added (browser).
-Hidden at start, unless
-.BR "show_added = true" .
-.TP
-.B zi
-Show or hide ignored items (browser); shown ones are dim.
-Hidden at start, unless
-.BR "show_ignored = true" .
-.TP
-.B zh
-Show or hide dotfiles (browser).
-Shown at start, unless
-.BR "show_dotfiles = false" .
-.TP
-.B a
-Add file or folder. With a selection: add all selected.
-Files that look secret (ssh keys,
-.IR .netrc ,
-.IR *.pem ,
-names with token or password, a PRIVATE KEY inside) are asked about first:
-.B y
-adds them plain,
-.B e
-encrypts instead,
-.B n
-stops.
-Plain Add skips and reports files that start to look secret after the warning.
-.TP
-.B e
-Add encrypted. Works on the selection too.
-.TP
-.B E
-Add to the vault: one encrypted file,
-.IR ~/.config/yurt/vault.age ,
-next to the key and never in the repo, so the repo shows neither the
-files nor their names.
-Works on the selection too.
-.TP
-.B d
-Remove from repo. The local file stays. Works on the selection too.
-.TP
-.B \(ti
-Home (browser).
-.TP
-.B R
-System mode (browser).
-.TP
-.B esc
-Back to the menu (browser).
-.SS Review
-.TP
-.B l
-Keep local.
-.TP
-.B r
-Keep repo. Missing file: restore it.
-.TP
-.B R
-Missing file: restore it and every other missing file
-(a new machine).
-.TP
-.B d
-Missing file: delete it from the repo.
-.TP
-.B m
-Both changed: merge them. Changes on different lines go in as they are.
-Where both changed the same lines, the merge opens in
-.B $EDITOR
-with both versions between
-.B <<<<<<< local
-and
-.B >>>>>>> repo
-lines; keep what you want and delete the marker lines. Nothing is written
-while a marker is left.
-.TP
-.B e
-Edit both in
-.BR $EDITOR .
-Your local copy wins.
-With vim or nvim this opens a diff.
-.TP
-.B n
-Skip.
-.TP
-.BR h " " esc
-Stop.
-.SH STATES
-yurt records how the last sync left each file, so it can tell which side
-changed since.
-.TP
-.B same
-Both sides match.
-.TP
-.B changed here
-Only local changed since the last sync.
-.TP
-.B repo changed
-Only the repo changed since the last sync, as after a pull.
-.TP
-.B both changed
-Both changed, on different lines.
-.B m
-merges them.
-.TP
-.B conflict
-Both changed the same lines.
-.B m
-merges the rest and opens the lines both changed in
-.BR $EDITOR .
-A file whose old text is not in Git, such as one in the vault, also shows
-as a conflict when both changed; settle it with
-.BR l ,
-.B r
-or
-.BR e .
-.TP
-.B missing
-Gone locally. Sync deletes it from the repo.
-.TP
-.B locked
-Encrypted, key not unlocked yet.
-Sync asks once to unlock;
-.B enter
-unlocks,
-.B n
-or
-.B esc
-syncs the other files and skips these.
-.TP
-.B broken
-Can't be read.
-.TP
-.B could be added
-New files next to ones you manage.
-Opens in the browser, showing only those files and their folders.
-.PP
-A file yurt has no record of, such as one that differed before this
-version of yurt, gets one of these by time instead:
-.TP
-.B local newer
-Differ, local changed last.
-.TP
-.B repo newer
-Differ, repo changed last.
-.TP
-.B differ
-Differ, same time. Sync takes local.
-.SH GIT SYNC
-If the repo is a Git checkout with an upstream branch, yurt fetches once
-in the background at startup.
+stores copies of your files in a directory called the
+.IR repository .
+You edit your local files where they are.
+When the copies differ, choose
 .B Sync
-turns red and reads
-.B "Git & Sync"
-when upstream has new commits or a Git merge is unfinished.
-Its preview gives the command to run, such as
-.BR "git \-C ~/.local/share/yurt pull" ,
-and lists the files that wait for it.
-Yurt skips those files and reviews the others.
-Sync again after the pull to review them.
-If the fetch fails, as when offline, the review goes on against the
-upstream yurt last saw.
+to compare them and decide which changes to keep.
 .PP
-After review, yurt says when there are changes to commit or push.
-Once the checkout is up to date, pending local changes or commits add a green
-.B "Git Push"
-entry below
-.BR Sync .
-Open it to review the files and enter a commit message. Press
-.B enter
-to commit, then
-.B y
-to push. Press
-.B ctrl\-p
-to push existing commits while reviewing files.
-.SS Prompts
-Passphrases and commit messages.
-.TP
-.BR left " " right
-Move the cursor.
-.TP
-.BR home " " end " " ctrl\-a " " ctrl\-e
-Start, end of the line.
-.TP
-.BR backspace " " delete
-Delete before, under the cursor.
-.TP
-.BR ctrl\-w " " ctrl\-k " " ctrl\-u
-Delete the word before the cursor, to the end, the whole line.
-.TP
-.B enter
-Done.
-.B esc
-cancels.
+Both copies are on this computer.
+You can use Git to share the repository with other computers.
+.SH GETTING STARTED
+.SS Add a file
+Run
+.B yurt
+without arguments as your regular user.
+Move with
+.B j
+and
+.B k
+and press
+.B Enter
+to open
+.BR "Add files" .
+Choose a file in your home directory, for example
+.IR ~/.bashrc ,
+and press
+.BR a .
 .PP
-If the terminal sends text that is not UTF-8, or part of a paste is lost,
-the prompt says so and won't take
-.B enter
-until
-.B ctrl\-u
-clears the line. A passphrase prompt also refuses a paste with tabs, line
-breaks inside it, or control characters, rather than change it.
+Yurt immediately saves a copy named
+.I bashrc.dot
+in the repository.
+The original stays in place.
+By default, the browser hides files you've added.
+Press
+.B Esc
+to return to the menu and open
+.B Tracked
+to see them.
+.SS Save a change
+After editing
+.IR ~/.bashrc ,
+open
+.B Sync
+from the menu.
+For example, if you added an alias, the new line appears in green.
 .PP
-Pasted text goes in as one line. In the file browser it goes into the
-.B /
-text while you type it, and is dropped otherwise.
-.SH COLORS
-.TP
-.B Diff
-Green is local, red is repo.
-Lines start with
-.B +
-(only local),
-.B \-
-(only repo) or
-.B \(ti
-(changed in place, with
-.BR "diff_mode = word" ).
-Changed words in a changed line are marked.
-.B "@@ 12 unchanged lines @@"
-stands for lines left out.
-.TP
-.B Browser
-Green added, yellow changed, magenta encrypted, blue folder,
-dim ignored (only shown after
-.BR zi ).
-.TP
-.B Background
-Dark red means system mode.
-.SH REPO NAMES
+.nf
+    + alias ll='ls \-lah'
+.fi
+.PP
+Press
+.B l
+to save the new alias in the repository,
+.B r
+to replace your local file with the old copy, or
+.B n
+to leave both alone.
+Each choice applies immediately.
+.SS Stop tracking a file
+In
+.BR Tracked ,
+select the file, press
+.B d
+and confirm with
+.BR y .
+Yurt removes the stored copy and leaves your local file alone.
+Removing a directory this way stops tracking the files inside it.
+.SH REPOSITORY
+Yurt creates the repository in
+.IR $XDG_DATA_HOME/yurt/ ,
+which defaults to
+.IR ~/.local/share/yurt/ .
+For example, to use
+.I /mnt/data/yurt/
+for one session, run
+.BR "XDG_DATA_HOME=/mnt/data yurt" .
+Changing the data directory leaves the old repository in place.
+.PP
+Each path in the repository tells Yurt where the file belongs.
 A leading dot becomes a
 .B .dot
-postfix.
-Encrypted files get
-.BR .age .
-System files live under
+suffix on each file or directory name.
+Encrypted files get an additional
+.B .age
+suffix.
+Paths outside your home start with
 .BR root/ .
 .PP
 .nf
-.RS
-~/.bashrc              bashrc.dot
-~/.ssh/id (encrypted)  ssh.dot/id.age
-/etc/pacman.conf       root/etc/pacman.conf
-.RE
+    Local file              Repository path
+    ~/.bashrc               bashrc.dot
+    ~/.config/git/config    config.dot/git/config
+    ~/.ssh/id_ed25519       ssh.dot/id_ed25519.age  (encrypted)
+    /etc/pacman.conf        root/etc/pacman.conf
 .fi
 .PP
-Files whose real name ends in
+These conventions reserve
+.I ~/root
+and names that start with two dots or end in
 .B .dot
 or
-.B .age
-can't be added.
-.SH CONFIG
-.I ~/.config/yurt/yurt.conf
-holds
-.B key = value
-lines.
+.BR .age .
+.PP
+Yurt follows symbolic links.
+If you add a link to a file, Yurt copies the target's contents.
+Restoring through an existing link writes to the target and preserves the link.
+.SH BROWSING FILES
+Most screens show a list on the left and a preview on the right.
+The bottom line shows the keys you can use.
+In user mode, Yurt checks for outside changes when the terminal regains focus.
+.PP
+.B Add files
+starts in your home directory.
+Adding a directory includes the files under it, except those already
+tracked or ignored.
+Yurt tracks individual files.
+New files in that directory need to be added separately.
+.PP
+Use
+.B Space
+to select several items, even across directories.
+Add, remove and ignore apply to the whole selection.
+Press
+.B u
+to clear it.
+.PP
+For files containing secrets, choose
+.B e
+or
+.B E
+(see
+.BR ENCRYPTION ).
+If you press
+.B a
+and Yurt spots a possible secret, it asks before copying.
+Press
+.B y
+to store it unencrypted,
+.B e
+to encrypt the selection or
+.B n
+to cancel.
+The check can miss secrets.
+.PP
+Open
+.B Status
+to see files grouped by what changed.
+Select a group to see its directories and press
+.B Enter
+to list the files.
+The
+.B could be added
+group lists untracked files alongside tracked ones.
+Adding a directory from this view adds only the listed files.
+.PP
+Green marks matching files, yellow marks changes and magenta marks encrypted files.
+Directories take their color from the files inside them.
+Blue means a directory contains no tracked files.
+Ignored entries appear dim when visible.
+.SH SYNCHRONIZATION
+Select
+.B Sync
+to preview pending changes.
+Press
+.B Enter
+to review them one file at a time.
+Opening a diff from
+.B Tracked
+or
+.B Status
+lets you inspect it without choosing a version.
+.SS Reading a diff
+Green lines marked
+.B +
+belong to your local file.
+Red lines marked
+.B \-
+belong to the repository copy.
+The colors tell you which side a line comes from, even when the
+repository has the newer version.
+Yurt highlights changed words and summarizes unchanged lines between edits.
+.SS Choosing a version
+.TP
+.B l
+Keep local.
+Replace the repository copy with your local version.
+.TP
+.B r
+Keep repo.
+Replace your local file with the repository version.
+.TP
+.B e
+Open temporary copies in your editor.
+Edit the file named
+.BI local\- name
+and save it to update both sides.
+Changes made only to the
+.BI repo\- name
+file have no effect.
+Vim and Neovim open in diff mode.
+.TP
+.B n
+Skip this file and continue.
+.TP
+.BR h ", " Esc
+Stop reviewing.
+Earlier choices stay in effect.
+.SS Missing files
+A missing file exists in the repository or vault but is absent locally.
+You may have deleted it locally or just set up a new computer.
+.TP
+.B r
+Restore this file.
+.TP
+.B R
+Restore this file and all remaining missing files in this review.
+Files you already skipped stay skipped.
+.TP
+.B d
+Delete the stored copy immediately.
+Use this if you intended to delete the file.
+.PP
+You can also skip the file or stop the review.
+.SS Changes on both sides
+Press
+.B m
+to merge changes using the last synchronized version from Git.
+Yurt saves the result to both sides if the changes fit together.
+If they overlap, your editor opens with the competing lines marked
+.BR "<<<<<<< local" ,
+.B =======
+and
+.BR ">>>>>>> repo" .
+Keep the text you want and remove all three markers.
+Yurt leaves both files alone if any markers remain.
+.PP
+If Yurt cannot find the old version, use
+.B e
+to combine the changes yourself or choose a side with
+.B l
+or
+.BR r .
+This also applies to vault files and repositories without Git.
+.SS File states
+Yurt records how each file looked after the last sync on this computer.
+.TP 17
+.B same
+The copies match according to the configured checks.
+.TP
+.B changed here
+Only your local file changed.
+.TP
+.B repo changed
+Only the repository copy changed, for example after a Git pull.
+.TP
+.B both changed
+Both copies changed and Yurt can merge them automatically with
+.BR m .
+.TP
+.B conflict
+Changes overlap or Yurt lacks the old version needed to merge them.
+.TP
+.B missing
+The local file is absent.
+.TP
+.B locked
+Yurt needs the encryption key.
+At the unlock prompt, press
+.B Enter
+to unlock or
+.B n
+or
+.B Esc
+to continue without the locked files.
+.TP
+.B broken
+Yurt could not read the file.
+.PP
+Without a sync record, Yurt compares modification times.
+.B local newer
+and
+.B repo newer
+identify the more recently modified copy.
+.B differ
+means the contents differ despite equal times.
+You choose which version to keep in all three cases.
+.SH USING GIT
+.B Sync
+copies changes between your files and the local repository.
+Git transfers commits between repositories.
+After pulling, use
+.B Sync
+to apply the incoming changes.
+After saving local edits with
+.BR Sync ,
+commit and push to share them.
+.SS First computer
+To start a Git history after adding files, run the following in a shell.
+Check the list before committing, especially for unencrypted secrets.
+.PP
+.nf
+    cd "${XDG_DATA_HOME:\-$HOME/.local/share}/yurt"
+    git init
+    git status \-\-short \-\-untracked\-files=all
+.fi
+.PP
+For example, to publish just the saved shell configuration to an
+empty remote, substitute its address for URL in these commands.
+.PP
+.nf
+    git add bashrc.dot
+    git commit \-m 'Add shell configuration'
+    git remote add origin URL
+    git push \-u origin HEAD
+.fi
+.SS Another computer
+If the destination is empty or absent, clone your repository there.
+.PP
+.nf
+    git clone URL "${XDG_DATA_HOME:\-$HOME/.local/share}/yurt"
+.fi
+.PP
+Copy over any key and vault you use (see
+.BR ENCRYPTION ).
+Run
+.B yurt
+and open
+.BR Sync .
+Press
+.B R
+at the first missing file to restore all missing files in this review.
+Yurt still asks about existing files that differ.
+Repeat in system mode for files outside your home.
+.SS Receiving changes
+With an upstream branch configured, Yurt fetches once at startup.
+If the fetch fails, Yurt uses the last known upstream state.
+When commits are waiting or Git has unresolved conflicts,
+.B Sync
+turns red and reads
+.BR "Git & Sync" .
+The preview lists affected files and the next step.
+Yurt skips those files and lets you review the rest.
+.PP
+For incoming commits, run the suggested pull command in a shell.
+.PP
+.nf
+    git \-C "${XDG_DATA_HOME:\-$HOME/.local/share}/yurt" pull
+.fi
+.PP
+Resolve any Git conflicts and run
+.B Sync
+again.
+.SS Sending changes
+When the branch has an upstream and no incoming changes or conflicts,
+.B Git Push
+appears in green if there are changes to commit or commits to send.
+Check the entire list using
+.B PageUp
+and
+.BR PageDown .
+Pressing
+.B Enter
+with a commit message stages the listed changes and commits them.
+Press
+.B y
+at the push prompt to send the commits.
+If you already have commits to send,
+.B Ctrl\-P
+at the message prompt skips the new commit and asks about pushing.
+.SH ENCRYPTION
+Your local files remain readable as usual.
+In
+.BR "Add files" ,
+choose where to store the encrypted copy.
+.TP
+.B e
+Store each file separately in the repository.
+Git can share the encrypted contents and the filenames remain visible.
+.TP
+.B E
+Store the files together in
+.IR vault.age ,
+outside the repository.
+Neither their names nor their contents travel with Git.
+.PP
+Yurt uses age with ML-KEM-768 and X25519.
+The first time you encrypt a file, Yurt offers to create a key.
+Your passphrase unlocks that key.
+.PP
+.B Back up key.age separately.
+The passphrase alone cannot recover a lost key.
+On another computer, put a copy of the key in Yurt's configuration
+directory before unlocking files.
+If you use the vault, back up and transfer
+.I vault.age
+as well.
+The
+.B Encryption
+screen shows the key path and where each encrypted file is stored.
+.SS Encryption keys
+.TP
+.B m
+Create a key if you have none.
+.TP
+.BR u ", " L
+Unlock the key or lock it again.
+.TP
+.B p
+Change the passphrase on this copy of the key.
+The key itself stays the same.
+.TP
+.B D
+Delete the key after confirmation.
+You will need another copy of the key to decrypt your files.
+.SH SYSTEM FILES
+Choose
+.B System mode
+from the menu or press
+.B R
+in the browser or Status screen.
+Yurt checks your sudo credentials.
+In system mode the browser starts at
+.IR / .
+A dark red background marks system mode.
+Only files outside your home appear in this mode.
+Choose
+.B User mode
+to return to your home files.
+.PP
+Run Yurt as yourself.
+It refuses to run as root and uses
+.B sudo
+for operations that need elevated privileges.
+.SH TEMPLATES
+Suppose your laptop needs a larger terminal font than your desktop.
+You can keep both settings in one repository file.
+Set
+.B computer
+on each machine or use its short hostname.
+.PP
+.nf
+    [main]
+    #yurt laptop
+    font=Gohu:pixelsize=20
+    #yurt desktop
+    font=Gohu:pixelsize=14
+    #yurt
+.fi
+.PP
+The laptop gets the following file.
+The desktop gets the same two lines with size 14.
+.PP
+.nf
+    [main]
+    font=Gohu:pixelsize=20
+.fi
+.SS Blocks and line tags
+Each
+.B #yurt
+followed by a name starts a section for that computer.
+List several names separated by spaces to share a section.
+Use
+.B #yurt *
+for computers with no matching section in the block.
+A bare
+.B #yurt
+ends the block and resumes shared text.
+.PP
+For short settings you can tag individual lines instead.
+Consecutive tagged lines form a single block.
+.PP
+.nf
+    [main]
+    font=Gohu:pixelsize=20  #yurt laptop
+    font=Gohu:pixelsize=14  #yurt desktop
+.fi
+.SS Editing a template
+Add a file containing the tags, or put them in a tracked file and
+keep the local version during Sync.
+Yurt keeps the complete template in the repository and writes only
+the appropriate lines to your local file.
+Edit the repository copy to change the tags later.
+.PP
+When you save local edits back to the repository, existing lines keep
+their scope.
+A new line between two lines specific to this computer belongs to
+this computer too.
+Other new lines are shared.
+.SH KEY BINDINGS
+Keys depend on the screen.
+In particular,
+.B l
+opens an item while browsing and saves the local version during Sync.
+See
+.B SYNCHRONIZATION
+and
+.B ENCRYPTION
+for the keys on those screens.
+.SS Navigation
+.TP 18
+.BR j ", " k
+Move down or up.
+.TP
+.BR g ", " G
+Go to the top or bottom.
+.TP
+.BR Ctrl\-D ", " Ctrl\-U
+Move down or up half a page.
+.TP
+.BR l ", " Enter
+Open the selected item or view a changed file's diff.
+.TP
+.BR h ", " Esc
+Go back.
+In the browser,
+.B h
+goes up one directory and
+.B Esc
+leaves the browser after clearing any search.
+.TP
+.BR q ", " Ctrl\-C
+Quit Yurt.
+When entering text,
+.B q
+inserts the letter.
+While your editor, Git or sudo has the terminal,
+.B Ctrl\-C
+goes to that program.
+.SS Menu and Status
+.TP 12
+.B s
+Start Sync from either screen.
+.TP
+.BR b ", " E ", " R
+From Status, open the browser, open Encryption or switch modes, respectively.
+.SS File browser
+.TP 12
+.BR Space ", " u
+Toggle selection and move down, or clear all selections.
+.TP
+.BR a ", " e ", " E
+Add files unencrypted, encrypted in the repository or in the vault.
+.TP
+.B d
+Stop tracking after confirmation.
+Also works in a file list opened from Status.
+.TP
+.B i
+Ignore the selection or remove the ignore rule.
+If a broader rule still matches, Yurt adds an exception.
+.TP
+.B /
+Filter names without regard to case.
+In search mode, jump to the first match and use
+.B n
+and
+.B N
+for the next and previous matches.
+.B Enter
+finishes typing.
+.B Esc
+or changing directories clears the query.
+.TP
+.B z
+Show the visibility shortcuts.
+.TP
+.BR za ", " zi ", " zh
+Toggle tracked files, ignored entries or dotfiles, respectively.
+.TP
+.B \(ti
+Jump to your home directory.
+.TP
+.B R
+Switch between user and system mode.
+.SS Passphrases and commit messages
+Use the left and right arrows to move.
+.B Home
+or
+.B Ctrl\-A
+goes to the start and
+.B End
+or
+.B Ctrl\-E
+goes to the end.
+.B Backspace
+deletes the preceding character and
+.B Delete
+removes the character under the cursor.
+.B Ctrl\-W
+deletes the previous word,
+.B Ctrl\-K
+deletes to the end and
+.B Ctrl\-U
+clears the line.
+Press
+.B Enter
+to accept or
+.B Esc
+to cancel.
+.PP
+If the terminal loses pasted text or sends invalid UTF-8, clear the
+line with
+.B Ctrl\-U
+and try again.
+Passphrases also reject pasted tabs, internal line breaks and control
+characters.
+.SH CONFIGURATION
+Choose
+.B Edit config
+to open
+.I yurt.conf
+in your editor.
+Yurt uses the defaults below for omitted settings.
+Write one
+.I key = value
+per line.
+Values may be quoted.
+Lines beginning with
 .B #
-at the start of a line is a comment.
-Values may be quoted:
-.B hints = \(dqtrue\(dq
-and
+are comments.
+A configuration error at startup stops Yurt and identifies the line to fix.
+.SS General
+.TP
+.B computer =
+Use the lowercase hostname without its domain when empty.
+An explicit name may contain letters, digits, hyphens and underscores.
+.TP
 .B hints = true
-are the same.
-A bad config stops yurt before it starts.
-.TP
-.BI computer " ="
-This computer's name: lower case letters, digits,
-.B -
-and
-.BR _ .
-Empty: the hostname, in lower case, without the domain.
-.TP
-.BI hints " = true"
+Set to
 .B false
-hides the key hints on the bottom line.
+to hide the key hints.
 .TP
-.BI diff_mode " = line"
-How a changed line shows in a diff.
-.B line
-shows the old line in red and the new one in green, below it,
-with the changed words marked.
+.B diff_mode = line
+Show the repository line above the local line.
+Use
 .B word
-shows one line, marked
+to combine them on one line marked
 .BR \(ti ,
 with removed words in red and added words in green.
 .TP
-.BI passphrase_command " ="
-A command that prints the key passphrase, so you are not asked.
-If it fails or prints the wrong one, you are asked as usual.
-It runs without the terminal, so a command that asks on the terminal
-(a text-mode pin prompt) does not work; graphical prompts do.
-For KeePassXC with Secret Service on:
-.BR "secret-tool lookup service yurt" .
-.PP
-Under
-.BR [browser] :
+.B passphrase_command =
+Run a shell command that prints the key passphrase.
+For example, with KeePassXC and Secret Service, use
+.BR "secret\-tool lookup service yurt" .
+The command runs without terminal input.
+If it fails or supplies the wrong passphrase, Yurt prompts you.
+.SS [browser]
 .TP
-.BI search_mode " = filter"
-What
-.B /
-does:
-.B filter
-or
-.BR search .
+.B search_mode = filter
+Use
+.B search
+to jump to matches instead of hiding other entries.
 .TP
-.BI show_added " = false"
-Show files already added at start
-.RB ( za
-toggles).
+.B show_added = false
+Show tracked files in Add files when enabled.
 .TP
-.BI show_ignored " = false"
-Show ignored items, dim, at start
-.RB ( zi
-toggles).
+.B show_ignored = false
+Show ignored entries when enabled.
 .TP
-.BI show_dotfiles " = true"
-Show dotfiles at start
-.RB ( zh
-toggles).
-.PP
-Under
-.BR [sync] :
+.B show_dotfiles = true
+Show names that begin with a dot.
+.SS [sync]
+The quick check treats matching modification times and sizes as a match.
+For encrypted copies it compares times alone.
+This can miss edits that preserve those attributes.
 .TP
-.BI trust_mtime " = true"
-Sync trusts the quick check: a file with the same time on both sides
-(and the same size, if not encrypted) counts as same.
+.B trust_mtime = true
+Use the quick check during Sync.
+Set this to
 .B false
-reads every file first.
+to compare contents except for the three groups below.
 .TP
-.BI trust_mtime_over_mb " = 5"
-Trust the quick check, as
-.B trust_mtime
-does, for files bigger than this many MB.
-.B 0
-means none.
+.B trust_mtime_over_mb = 5
+Allow the quick check for files larger than this many MiB.
+Zero disables this exception.
 .TP
-.BI trust_mtime_for " = pdf exe AppImage"
-Trust the quick check for files with these extensions, separated by
-spaces, such as
-.BR "pdf exe appimage" .
-Case and a leading dot do not matter.
+.B trust_mtime_for = pdf exe AppImage
+Allow the quick check for these extensions.
+Case and leading dots do not matter.
+Leave the list empty to disable this exception.
 .TP
-.BI trust_mtime_for_binaries " = true"
-Trust the quick check for files that are not text: programs, PDFs,
-images, archives and the like. yurt reads the first 8 KB of the repo
-copy: a known binary format, a NUL byte or bytes that are not UTF-8 make
-a file binary. Scripts, executable or not, are text. Encrypted files are
-not looked at.
+.B trust_mtime_for_binaries = true
+Allow the quick check for binary files.
+Yurt examines the first 8 KiB of unencrypted repository files for
+known formats, NUL bytes or invalid UTF-8.
 .TP
-.BI mtime_from " = repo"
-When both sides match but their times differ, copy the time from
-.B repo
-to the local file, or from
+.B mtime_from = repo
+When contents match but times differ, copy the repository time to
+the local file.
+Use
 .B local
-to the repo copy.
-Then the quick check skips the file next time.
+to copy the time in the opposite direction or
 .B none
-leaves both times; the file is then read on every check.
+to leave both times alone.
 .PP
-Under
-.BR [templates] :
+These settings disable all four shortcuts during Sync.
+.PP
+.nf
+    [sync]
+    trust_mtime = false
+    trust_mtime_over_mb = 0
+    trust_mtime_for =
+    trust_mtime_for_binaries = false
+.fi
+.SS [templates]
 .TP
-.BI template_mode " = both"
-How a repo file marks one computer's lines:
+.B template_mode = both
+Recognize both template styles.
+Choose
 .B block
-lines,
-.B line
-tags, or
-.BR both .
-See TEMPLATES.
-.TP
-.BI template_copies " = local"
-Where this computer's version of each template is kept, so the quick
-check needn't read it:
-.B local
-.RI ( \(ti/.local/state/yurt ),
-.B cache
-.RI ( \(ti/.cache/yurt ),
 or
-.BR disabled :
-templates are read in full on every check.
-Encrypted files never get a copy.
-.PP
-Patterns to ignore go last, one per line, under
-.BR [ignore] :
+.B line
+to recognize just one.
+.TP
+.B template_copies = local
+Save this computer's version of each template in the state directory
+for quick comparisons.
+Use
+.B cache
+for the cache directory or
+.B disabled
+to read templates in full.
+Yurt never saves these extra copies for encrypted files.
+.SS [ignore]
+Put one pattern per line at the end of the configuration.
+These rules affect browsing and adding directories.
+Use
+.B d
+in Tracked to stop tracking an existing file.
 .PP
 .nf
-.RS
-[ignore]
-*.log
-\(ti/.config/app/cache/
-.RE
+    [ignore]
+    *.log
+    ~/.config/app/cache/
+    !important.log
 .fi
-.SS Ignore patterns
-.TP
-.B name
-That name anywhere.
-.TP
-.BR .config/x " or " \(ti/.config/x
-That path in home.
-.TP
-.B /etc/x
-That system path.
-.TP
-.B dir/
-Folders only.
-.TP
+.PP
+This hides log files except those named
+.I important.log
+and hides the application's cache directory.
+Exceptions take priority regardless of order.
+A directory exception also includes its contents.
+.PP
+A name alone matches anywhere.
+Paths such as
+.I .config/app
+or
+.I ~/.config/app
+start at your home directory.
+Use absolute paths for system files.
+A trailing slash matches directories only.
+.B *
+matches within a name,
+.B ?
+matches one character and
 .B **
-Any number of folders.
-.TP
-.B !pattern
-An exception: never ignored, nor anything inside it.
-With a path, folders on the way to it stay visible in the browser.
-Line order does not matter.
-.SH TEMPLATES
-One repo file can hold lines for one computer only.
-Your file gets this computer's lines; the repo file keeps every
-computer's.
-The name is
-.B computer
-in the config, or the hostname.
-.PP
-Block: the lines after
-.B #yurt dell
-are dell's,
-.B #yurt desk
-starts desk's,
-.B #yurt *
-those of every computer without its own, and
-.B #yurt
-ends them.
-.B #yurt dell lap
-names two computers.
-.PP
-.nf
-.RS
-[main]
-#yurt dell
-font=Gohu:pixelsize=14
-#yurt desk
-font=Gohu:pixelsize=20
-#yurt
-.RE
-.fi
-.PP
-Line: a line ending in
-.B #yurt dell
-is dell's, without the tag.
-Tagged lines one after another work like one block.
-.PP
-.nf
-.RS
-font=Gohu:pixelsize=14  #yurt dell
-font=Gohu:pixelsize=20  #yurt desk
-.RE
-.fi
-.PP
-Keeping local changes only this computer's lines and the lines for
-everyone.
-A changed line stays where it was.
-A new line between two of this computer's lines is this computer's;
-anywhere else it is everyone's.
-.PP
-To make a template, add a file with
-.B #yurt
-lines, or put them in a tracked file and sync:
-the repo keeps them, your file loses them.
-After that, change them in the repo file.
-.SH ENCRYPTION SCREEN
-.TP
-.B m
-Make a key (when there is none).
-.TP
-.B u
-Unlock.
-.TP
-.B L
-Lock again.
-.TP
-.B p
-Change the passphrase. Same key, so encrypted files stay readable.
-.TP
-.B D
-Delete the key. Encrypted files can never be opened again.
-.TP
-.BR l " " enter
-Diff of the selected encrypted file.
-.SH ENCRYPTION
-age, post-quantum only (ML-KEM-768 + X25519).
-The key lives in
-.IR key.age ,
-locked with your passphrase.
-No key yet? yurt offers to make one.
-The passphrase is asked once per run, only when needed.
-.SH SYSTEM MODE
-Each mode shows only its own files: user mode your home, system mode
-everything outside it.
-The browser opens at
-.I /
-in system mode.
-.PP
-Press
-.BR R .
-Root is used, through sudo, only for files you can't touch yourself.
-yurt refuses to run as root.
+matches any number of directories.
 .SH FILES
 .TP
+.I $XDG_DATA_HOME/yurt/
+The repository defaults to
 .I ~/.local/share/yurt/
-The repo.
+when
+.B XDG_DATA_HOME
+is unset, empty or relative.
 .TP
-.I ~/.config/yurt/yurt.conf
-Settings.
-.B make install
-writes the default here, or
-.I yurt.conf.new
-next to an existing one.
+.I $XDG_CONFIG_HOME/yurt/
+Contains
+.IR yurt.conf ,
+.I key.age
+and
+.IR vault.age .
+Defaults to
+.IR ~/.config/yurt/ .
 .TP
-.I ~/.local/state/yurt/
-Each template as this computer gets it
-.RB ( template_copies ).
+.I $XDG_STATE_HOME/yurt/
+Holds sync records under
+.I records/
+and, by default, local template copies.
+Defaults to
+.IR ~/.local/state/yurt/ .
+Sync records contain fingerprints and Git object identifiers.
+They cannot restore a file on their own.
 .TP
-.I ~/.local/state/yurt/records/
-How the last sync left each file on this computer: a fingerprint, to tell
-which side changed, and the Git object of its repo file, to find the old
-text to merge with. No file is copied. An encrypted file's fingerprint is
-keyed, so it says nothing about the text. Vault files and repos without
-Git get no merge: both changed is a conflict to settle with
-.BR l ,
-.B r
+.I $XDG_CACHE_HOME/yurt/
+Optional storage for template copies.
+Defaults to
+.IR ~/.cache/yurt/ .
+.SH ENVIRONMENT
+.TP
+.B EDITOR
+Editor for configuration, manual edits and merge conflicts.
+Defaults to
+.BR vi .
+.TP
+.B XDG_RUNTIME_DIR
+Yurt creates a private directory here for temporary edits and removes
+it afterwards.
+These files can contain decrypted text.
+If unset, Yurt uses
+.B TMPDIR
 or
-.BR e .
-.TP
-.I ~/.config/yurt/key.age
-The age key.
-.TP
-.I ~/.config/yurt/vault.age
-The vault: files added with
-.BR E ,
-in one file, encrypted to the key.
-Carry it with the key; it is not in the repo.
+.IR /tmp .
+.SH SEE ALSO
+.BR git (1),
+.BR git\-pull (1),
+.BR git\-push (1)

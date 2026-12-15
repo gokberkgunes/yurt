@@ -16,6 +16,27 @@ import (
 	"yurt/internal/state"
 )
 
+func TestRepoDir(t *testing.T) {
+	const home = "/home/user"
+	for _, tc := range []struct{ base, want string }{
+		{"", "/home/user/.local/share/yurt"},
+		{"relative", "/home/user/.local/share/yurt"},
+		{"/mnt/data/", "/mnt/data/yurt"},
+		{"/home/user/My Data", "/home/user/My Data/yurt"},
+	} {
+		t.Setenv("XDG_DATA_HOME", tc.base)
+		if got := repoDir(home); got != tc.want {
+			t.Errorf("XDG_DATA_HOME=%q: got %q, want %q", tc.base, got, tc.want)
+		}
+	}
+}
+
+func TestPullPathWithSpaces(t *testing.T) {
+	if got := shellPath("~/My Data/yurt"); got != "~/'My Data/yurt'" {
+		t.Fatalf("quoted path: %s", got)
+	}
+}
+
 func TestParseGitStatus(t *testing.T) {
 	const path = " file with\na newline"
 	head := strings.Join([]string{

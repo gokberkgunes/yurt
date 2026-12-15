@@ -1,59 +1,87 @@
 # yurt
 
-Sync dotfiles and system files with a Git repo, from a TUI. A mix of lf and
-chezmoi.
+Yurt is a terminal program for managing dotfiles and system configuration
+on Linux. Its file browser takes inspiration from [lf](https://github.com/gokcehan/lf)
+and its approach to managing dotfiles from [chezmoi](https://www.chezmoi.io/).
 
-![yurt main menu: Sync lists files that differ from the repo](doc/screenshot.png)
-![yurt sync review: a diff of a changed file, keep local or keep repo](doc/screenshot-diff.png)
+Yurt keeps a copy of each file you choose. Edit your files as usual, then
+open **Sync** to compare the two versions and decide which changes to keep.
+Both copies live on your computer. You can use Git to share the saved copies
+with other machines.
 
-- Every change is reviewed as a diff before it is copied, either way.
-- With Git, changes made on two computers merge. If both change the same
-  lines, you choose a version or edit it in the review.
-- Post-quantum encryption with [age](https://filippo.io/age), unlocked with
-  one passphrase.
-- System files outside your home, through sudo only when needed.
-- One repo file can hold different lines for each computer.
-- Readable repo names. No `dot_` or `private_` prefixes.
-- Linux only. GPLv3. Human designed, AI written.
+![Yurt's main menu with a preview of files waiting for review](doc/screenshot.png)
+![Sync showing a new Git setting in green in the local file](doc/screenshot-diff.png)
 
 ## Install
 
-Needs Go 1.27 or newer. Git is optional.
+Build with Go 1.27.4 or newer. Git is optional.
 
-```
+```sh
 make
 sudo make install
 ```
 
-This installs `yurt` and its man page and writes a default config to
-`~/.config/yurt/yurt.conf`. Then run `yurt`. It takes no arguments.
-`man yurt` has every key and setting.
+This installs Yurt and its manual. To read the manual before installing,
+run `man -l doc/yurt.1` from the source directory.
 
-## Repo names
+## Try it with one file
 
-The repo lives in `~/.local/share/yurt`. A leading dot becomes a `.dot`
-suffix, encrypted files get `.age`, and system files live under `root/`.
+1. Run `yurt`. Move with `j` and `k`, then press Enter on **Add files**.
+2. Highlight a file such as `~/.bashrc` and press `a`. Yurt saves a copy as
+   `bashrc.dot` in the repository. Your original stays in place.
+3. The browser hides files you've added. Press Esc and open **Tracked**
+   to see the file again. Press `q` to quit.
 
-```
-~/.bashrc              bashrc.dot
-~/.ssh/id (encrypted)  ssh.dot/id.age
-/etc/pacman.conf       root/etc/pacman.conf
-```
+The next time you edit `~/.bashrc`, run `yurt` and open **Sync**.
+Green lines come from your local file and red lines from the repository.
 
-## Git sync
+| Key | What happens during Sync |
+| --- | --- |
+| `l` | Save your local edits to the repository. |
+| `r` | Replace your local file with the repository copy. |
+| `n` | Skip this file and leave both copies alone. |
 
-**Sync** is the first menu entry. If the repo has a Git upstream, yurt fetches
-once in the background at startup. When upstream has new commits or a Git merge
-is unfinished, the entry turns red and reads **Git & Sync**. Its preview shows
-the command to run, such as `git -C ~/.local/share/yurt pull`, and lists the
-files waiting for it. Yurt reviews the other files right away. If the fetch
-fails, for example when offline, yurt compares against the upstream it last
-fetched.
+Each choice takes effect immediately. Esc stops the review and leaves
+earlier choices in place.
 
-When there are local changes or commits to send, a green **Git Push** entry
-appears below **Sync**. Open it to review the files and enter a commit message.
-Press Enter to commit, then `y` to push. Press `Ctrl-P` to push existing
-commits while reviewing files.
+## Using another computer
+
+**Sync** works between your files and the local repository. Git moves
+changes between computers. With an upstream branch configured, Yurt
+fetches when it starts.
+
+- **Git & Sync** shows which files need a pull or a Git conflict resolved.
+  Follow the instructions in the preview, then open **Sync** again.
+- **Git Push** lets you review the changed files, commit and push them.
+- On a new computer, clone the repository into an empty Yurt data directory
+  (by default `~/.local/share/yurt/`). Open **Sync** and press `R` at the first missing
+  file to restore all missing files in that review.
+
+See **USING GIT** in `man yurt` for setup commands and **TEMPLATES** for
+keeping machine-specific settings in one file.
+
+## Secrets and system files
+
+In **Add files**, press `e` to encrypt a file with age. Its name stays
+visible in the repository. Press `E` to put it in a separate encrypted
+vault outside Git. Back up `key.age` and any `vault.age` you use.
+You'll need to transfer them separately to another computer.
+
+For files outside your home directory, choose **System mode**. Yurt uses
+sudo when needed. Start Yurt as your regular user.
+
+## Configuration
+
+Choose **Edit config** to edit the active configuration. Yurt reads
+`$XDG_CONFIG_HOME/yurt/yurt.conf`, defaulting to `~/.config/yurt/yurt.conf`.
+The installer writes the [sample configuration](doc/yurt.conf) to that
+default location, using `yurt.conf.new` if a config already exists.
+
+Yurt stores the repository in `$XDG_DATA_HOME/yurt/`, which defaults to
+`~/.local/share/yurt/`. For example, `XDG_DATA_HOME=/mnt/data yurt` uses
+`/mnt/data/yurt/` for that run. Changing the path leaves existing files in
+place. If you used an earlier version with a custom data directory, move
+your old repository there before starting Yurt.
 
 ## Built with
 
@@ -62,3 +90,5 @@ commits while reviewing files.
 - [age](https://filippo.io/age) for encryption
 - [golang.org/x/sys](https://pkg.go.dev/golang.org/x/sys) and
   [golang.org/x/term](https://pkg.go.dev/golang.org/x/term)
+
+Linux only. GPLv3. Human designed, AI written.
