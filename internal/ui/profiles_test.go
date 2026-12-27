@@ -55,8 +55,8 @@ func TestProfileMenuAndRestoreAll(t *testing.T) {
 	v.Key(a, " ")
 	v.Key(a, "h")
 	a.sync()
-	diff := a.top().(*diffView)
-	diff.Key(a, "R")
+	a.top().(*syncRun).Key(a, "R")
+	a.top().Key(a, "esc")
 	for _, name := range []string{".bashrc", ".vimrc"} {
 		if _, err := os.Stat(filepath.Join(a.st.M.Home, name)); err != nil {
 			t.Fatal(err)

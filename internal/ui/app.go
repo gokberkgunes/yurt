@@ -72,6 +72,7 @@ type App struct {
 	gitFetch    <-chan error
 	gitFetchErr error
 	gitErr      error
+	hideList    bool // sync shows only diffs; t toggles it
 }
 
 func repoDir(home string) string {
@@ -211,7 +212,9 @@ func (a *App) frame() []term.Line {
 	if hv, ok := a.top().(hinter); ok && a.msg == "" && hints {
 		bottom = hintLine(hv.Hints(a))
 	}
-	return append(lines, spread(bottom, status(a.top()), w))
+	lines = append(lines, spread(bottom, status(a.top()), w))
+	showInvisible(lines)
+	return lines
 }
 
 // placeCursor shows the terminal's cursor where the view on top types,

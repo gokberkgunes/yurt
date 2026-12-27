@@ -194,3 +194,13 @@ func (l *Local) touchSudo(p string, mtime time.Time) error {
 	_, err := l.sudo(nil, "touch", "-h", "-d", ts, "--", p)
 	return err
 }
+
+// Remove deletes a local file or an empty folder.
+func (l *Local) Remove(p string) error {
+	err := os.Remove(p)
+	if err == nil || !l.useSudo(err) {
+		return err
+	}
+	_, err = l.sudo(nil, "rm", "-d", "--", p)
+	return err
+}

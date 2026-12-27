@@ -35,7 +35,8 @@ The bottom line normally shows useful keys for the current screen.
 4. Quit with `q`. Edit the local file as usual. For example, add
    `alias ll='ls -lah'` to `~/.bashrc`.
 5. Run `yurt` again. Highlight **Sync** for a preview from the last scan.
-   Press Enter to check again and review changes one file at a time.
+   Press Enter to check again and list the changed files. Press Enter on
+   a file to see its whole diff.
    Use `[` and `]` to scroll a long menu preview.
 
 In the diff, green `+` lines are local and red `-` lines come from the
@@ -47,10 +48,24 @@ repository. The colors identify the source, even if the repository is newer.
 | --- | --- |
 | `l` keeps local | Yurt saves the new alias in the repository. |
 | `r` keeps repo | Yurt replaces your local file with the saved copy. You lose the new alias. |
-| `n` skips | Both copies stay as they are. Yurt asks again next time. |
+| `n` in a diff skips | Both copies stay as they are. Yurt asks again next time. |
+| `u` undoes | Yurt puts both copies back as they were before the last choice. |
 
-**Each choice takes effect immediately.** Esc stops the review and keeps
-earlier changes. To inspect a diff without acting on it, open the changed
+To settle several files at once, select them in the list with Space and
+press `l` or `r`. `u` or Esc clears the selection.
+
+The list groups files under broad folders such as `~/.config/nvim/`, with
+the biggest folders last. A folder with more than 10 changed files is
+split by subfolder, and starts folded if it is still that big. Its file
+names show on the right. Press `h` on a file to go to its folder. There,
+Space selects all its files, `l` and `r` settle them all, and Enter folds
+the folder. Press `t` to hide the list and go through the diffs one file
+at a time, and `t` in a diff to show it again.
+
+**Each choice takes effect immediately.** `u` goes back one choice at a
+time, and a selection counts as one. It works until the review ends,
+and leaves alone any file you edited after the choice. Esc goes from a
+diff to the list, and from the list ends the review. Earlier changes stay. To inspect a diff without acting on it, open the changed
 file from **Tracked** or **Status**.
 
 ## Browsing and ignoring files
@@ -109,9 +124,9 @@ you've restored anything.
 | At a missing file | Result |
 | --- | --- |
 | `r` | Restore this file. |
-| `R` | Restore this and all remaining missing files in the review. Previously skipped files stay skipped. |
-| `n` | Leave the file missing and keep the stored copy. |
-| `d` | Delete the stored copy immediately. |
+| `R` | Restore all missing files in the review. Previously skipped files stay skipped. |
+| `n` in the diff | Leave the file missing and keep the stored copy. |
+| `d` | Delete the stored copy immediately. `u` brings it back during the same review. |
 
 **To keep the local file and stop tracking it**, open **Tracked**,
 highlight the file, press `d` and confirm with `y`. On a directory this
@@ -174,8 +189,8 @@ git clone URL "${XDG_DATA_HOME:-$HOME/.local/share}/yurt"
    before restoring files.
 2. Run `yurt`. If you use [profiles](#profiles), select them **before**
    opening **Sync**. Unlock encrypted files when prompted.
-   Press `R` at the first missing file to restore the remaining missing
-   files in this review. Check the summary for skips or failures.
+   Highlight a missing file and press `R` to restore every missing file
+   in this review. Check the list for skips or failures.
 3. Review files that already exist. For example, if the new computer
    has its own `.bashrc`, press `e` to combine settings by hand or `r` to
    replace it with the repository version.

@@ -183,7 +183,50 @@ Select
 to preview changes from the last scan.
 Press
 .B Enter
-to scan again and review changes one file at a time.
+to scan again and list the changed files.
+Press
+.B Enter
+on a file to see its whole diff.
+After a choice in the diff, the next file opens.
+.PP
+Use
+.B Space
+in the list to select several files, then
+.B l
+or
+.B r
+to settle them all at once.
+.B u
+or
+.B Esc
+clears the selection.
+.PP
+The list groups files under broad folders such as
+.IR ~/.config/nvim/ ,
+with the biggest folders last.
+A folder with more than 10 changed files is split by subfolder, and
+starts folded if it is still that big.
+Its file names show on the right.
+On a folder,
+.B Space
+selects all its files,
+.B l
+and
+.B r
+settle them all and
+.B Enter
+folds it.
+Press
+.B h
+on a file to go to its folder.
+.PP
+Press
+.B t
+to hide the list and go through the diffs one file at a time.
+Press
+.B t
+in a diff to show the list again.
+The list stays hidden for later reviews until you show it or quit Yurt.
 Binary files show a notice instead of a text diff.
 Opening a diff from
 .B Tracked
@@ -221,10 +264,25 @@ file have no effect.
 Vim and Neovim open in diff mode.
 .TP
 .B n
-Skip this file and continue.
+In a diff, skip this file and continue.
+.TP
+.B u
+Undo the last choice and put both copies back as they were.
+Press it again to undo the one before.
+If files are selected,
+.B u
+clears the selection instead.
+A selection settled at once is undone at once.
+Yurt leaves alone a file you edited after the choice.
+Undo works until the review ends.
 .TP
 .BR h ", " Esc
-Stop reviewing.
+In a diff, go back to the list, or end the review if the list is hidden.
+In the list,
+.B Esc
+clears any selection first, then ends the review.
+.B h
+goes from a file to its folder, and from a folder ends the review.
 Earlier choices stay in effect.
 .SS Missing files
 A missing file exists in the repository or vault but is absent locally.
@@ -234,12 +292,14 @@ You may have deleted it locally or just set up a new computer.
 Restore this file.
 .TP
 .B R
-Restore this file and all remaining missing files in this review.
+Restore all missing files in this review.
 Files you already skipped stay skipped.
 .TP
 .B d
 Delete the stored copy immediately.
 Use this if you intended to delete the file.
+.B u
+brings it back during the same review.
 .PP
 You can also skip the file or stop the review.
 .SS Changes on both sides

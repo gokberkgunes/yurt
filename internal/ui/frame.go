@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"github.com/gokberkgunes/belgi/term"
 	"github.com/gokberkgunes/belgi/widget"
@@ -41,6 +42,39 @@ var (
 	cMark   = term.Idx(97)  // marked (space) item
 )
 
+// marker is a list whose items can be selected with space.
+type marker interface{ marked() int }
+
+func (v *browserView) marked() int { return len(v.marks) }
+
+// showInvisible puts a ? in place of invisible format characters, such as
+// the invisible times sign in copied formulas. belgi gives them a cell but
+// terminals don't, so the rest of the row would shift and leave stray
+// letters on the next screen. In a diff they should be seen anyway.
+func showInvisible(lines []term.Line) {
+	hidden := func(r rune) bool {
+		return r >= 0x300 && unicode.Is(unicode.Cf, r) && term.RuneWidth(r) == 1
+	}
+	for i, l := range lines {
+		copied := false
+		for j, s := range l {
+			if !strings.ContainsFunc(s.Text, hidden) {
+				continue
+			}
+			if !copied { // views keep their lines between draws
+				l, copied = append(term.Line(nil), l...), true
+				lines[i] = l
+			}
+			l[j].Text = strings.Map(func(r rune) rune {
+				if hidden(r) {
+					return '?'
+				}
+				return r
+			}, s.Text)
+		}
+	}
+}
+
 // status is the right side of the bottom line, like lf: how many are
 // selected, the / text, a key waiting for its pair, then the position.
 func status(v View) term.Line {
@@ -51,8 +85,8 @@ func status(v View) term.Line {
 		}
 		l = append(l, s)
 	}
-	if b, ok := v.(*browserView); ok && len(b.marks) > 0 {
-		add(term.Seg{Text: fmt.Sprintf(" %d ", len(b.marks)), St: term.Style{BG: cMark}})
+	if m, ok := v.(marker); ok && m.marked() > 0 {
+		add(term.Seg{Text: fmt.Sprintf(" %d ", m.marked()), St: term.Style{BG: cMark}})
 	}
 	if b, ok := v.(*browserView); ok && b.query != "" && !b.typing {
 		add(term.Seg{Text: "/" + b.query, St: sYellow})

@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gokberkgunes/belgi/term"
+
 	"yurt/internal/fsx"
 	"yurt/internal/paths"
 	"yurt/internal/state"
@@ -99,6 +101,7 @@ func TestGitSyncSkipsOnlyPendingPaths(t *testing.T) {
 	write(home, independent, "independent local edit\n")
 
 	a := &App{
+		t:       &term.Term{},
 		st:      &state.Store{M: paths.Mapper{Home: home, Repo: repo}, L: &fsx.Local{}},
 		cfgPath: filepath.Join(t.TempDir(), "yurt.conf"),
 		views:   []View{&menuView{}},
@@ -132,12 +135,11 @@ func TestGitSyncSkipsOnlyPendingPaths(t *testing.T) {
 
 	// Sync only reads Git state. The remote can disappear after startup.
 	git(repo, "remote", "set-url", "origin", filepath.Join(upstream, "missing"))
-	a.sync()
-	v, ok := a.top().(*diffView)
-	if !ok || v.e.Rel != independent || len(v.sync.queue) != 1 {
+	v, ok := syncFirst(a)
+	if !ok || v.e.Rel != independent || len(v.sync.items) != 1 {
 		t.Fatalf("want only %q queued, got %#v", independent, a.top())
 	}
-	v.sync.key(a, v.e, "l")
+	typeKeys(a, "l", "esc")
 	data, err = os.ReadFile(filepath.Join(repo, independent))
 	if err != nil || string(data) != "independent local edit\n" {
 		t.Fatalf("independent checkout file = %q, error = %v", data, err)
@@ -156,12 +158,11 @@ func TestGitSyncSkipsOnlyPendingPaths(t *testing.T) {
 		t.Fatalf("want Git Push review containing %q, got %#v", independent, a.top())
 	}
 	a.pop()
-	a.sync()
-	v, ok = a.top().(*diffView)
+	v, ok = syncFirst(a)
 	if !ok || v.e.Rel != pending {
 		t.Fatalf("want %q queued after checkout sync, got %#v", pending, a.top())
 	}
-	v.sync.key(a, v.e, "r")
+	typeKeys(a, "r", "esc")
 	if label := a.syncItem().label; label != "Sync" || len(a.pushItems()) != 1 || a.msgErr || a.msg != "synced 1, commit and push Git changes" {
 		t.Fatalf("want a push warning after review, got %q and %q", label, a.msg)
 	}
@@ -190,8 +191,7 @@ func TestGitSyncSkipsOnlyPendingPaths(t *testing.T) {
 		t.Fatal("fetch should fail with an unreachable upstream")
 	}
 	write(home, independent, "offline edit\n")
-	a.sync()
-	if v, ok := a.top().(*diffView); !ok || v.e.Rel != independent {
+	if v, ok := syncFirst(a); !ok || v.e.Rel != independent {
 		t.Fatalf("want %q queued after a failed fetch, got %#v (%s)", independent, a.top(), a.msg)
 	}
 }

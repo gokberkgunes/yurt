@@ -11,7 +11,6 @@ import (
 
 	"github.com/gokberkgunes/belgi/term"
 
-	"yurt/internal/config"
 	"yurt/internal/diff"
 	"yurt/internal/merge"
 	"yurt/internal/state"
@@ -248,16 +247,23 @@ func (v *diffView) Hints(a *App) []string {
 	if v.sync == nil {
 		return []string{"j/k: scroll", "h: back"}
 	}
-	if v.e.Status == state.Missing {
-		return []string{"r: restore", "R: restore all missing", "d: delete from repo", "n: skip", "esc: stop"}
-	}
+	hints := []string{"l: keep local", "r: keep repo", "e: edit"}
 	switch v.e.Status {
+	case state.Missing:
+		hints = []string{"r: restore", "R: restore all missing", "d: delete from repo"}
 	case state.Merged:
-		return []string{"m: merge both", "l: keep local", "r: keep repo", "e: edit", "n: skip", "esc: stop"}
+		hints = append([]string{"m: merge both"}, hints...)
 	case state.Conflict:
-		return []string{"m: merge, then fix the marked lines", "l: keep local", "r: keep repo", "e: edit", "n: skip", "esc: stop"}
+		hints = append([]string{"m: merge, then fix the marked lines"}, hints...)
 	}
-	return []string{"l: keep local", "r: keep repo", "e: edit", "n: skip", "esc: stop"}
+	hints = append(hints, "n: skip")
+	if len(v.sync.undo) > 0 {
+		hints = append(hints, "u: undo")
+	}
+	if !a.hideList {
+		return append(hints, "esc: list")
+	}
+	return append(hints, "t: show list", "esc: finish")
 }
 
 func (v *diffView) Key(a *App, k string) {
@@ -289,20 +295,10 @@ func (v *diffView) Key(a *App, k string) {
 		}
 		return
 	}
-	v.sync.key(a, v.e, k)
+	v.sync.diffKey(a, k)
 }
 
 // ---- sync ----
-
-type syncRun struct {
-	profiles config.Profiles
-	queue    []state.Entry
-	i        int
-	ok       int
-	fail     int
-	first    error
-	skipped  int // locked files left out
-}
 
 func (a *App) sync() {
 	a.finishGitFetch()
@@ -324,7 +320,7 @@ func (a *App) reviewSync() {
 	if a.st.ProfileErr != nil {
 		return
 	}
-	var queue []state.Entry
+	var items []syncItem
 	var locked []string
 	for _, e := range a.entries {
 		if !e.Vault && a.gitStatus.conflicts.blocks(e.Rel) {
@@ -335,12 +331,12 @@ func (a *App) reviewSync() {
 			locked = append(locked, a.st.M.Short(e.Local))
 		case state.LocalNewer, state.RepoNewer, state.Differ, state.Missing,
 			state.LocalChanged, state.RepoChanged, state.Merged, state.Conflict:
-			queue = append(queue, e)
+			items = append(items, syncItem{e: e})
 		}
 	}
-	run := &syncRun{profiles: a.st.Profiles, queue: queue, skipped: len(locked)}
+	run := &syncRun{profiles: a.st.Profiles, items: items, locked: len(locked)}
 	if len(locked) == 0 {
-		run.show(a)
+		run.start(a)
 		return
 	}
 	// Ask once. Saying no syncs the plain files and leaves the locked ones.
@@ -351,61 +347,11 @@ func (a *App) reviewSync() {
 		}
 		a.unlock(a.reviewSync)
 	}
-	skip := func() { run.show(a) }
+	skip := func() { run.start(a) }
 	a.push(&confirmView{
 		lines: []string{"Locked: " + strings.Join(locked, ", "), "Unlock? [Y/n]"},
 		keys:  map[string]func(){"y": unlock, "enter": unlock, "n": skip, "esc": skip},
 	})
-}
-
-func (r *syncRun) do(err error) {
-	if err != nil {
-		r.fail++
-		if r.first == nil {
-			r.first = err
-		}
-		return
-	}
-	r.ok++
-}
-
-// show the next item, or finish.
-func (r *syncRun) show(a *App) {
-	if r.i >= len(r.queue) {
-		r.finish(a)
-		return
-	}
-	a.push(newDiffView(a, r.queue[r.i], r))
-}
-
-func (r *syncRun) finish(a *App) {
-	a.rescan()
-	a.refreshGit()
-	summary := fmt.Sprintf("synced %d", r.ok)
-	held := len(a.gitStatus.conflicts)
-	if len(r.queue) == 0 {
-		summary = "nothing to sync"
-		if held > 0 {
-			summary = "nothing else to sync"
-		}
-	}
-	if held == 1 {
-		summary += ", 1 file waits for Git"
-	} else if held > 1 {
-		summary += fmt.Sprintf(", %d files wait for Git", held)
-	}
-	if r.skipped > 0 {
-		summary += fmt.Sprintf(", skipped %d locked", r.skipped)
-	}
-	if a.gitFetch != nil {
-		summary += ", upstream not checked yet"
-	}
-	if r.fail > 0 {
-		a.reportSync(fmt.Sprintf("%s, failed %d: %v", summary, r.fail, r.first))
-		a.msgErr = true
-		return
-	}
-	a.reportSync(summary)
 }
 
 // reportSync tells how the sync went, with what Git needs next. That is
@@ -420,90 +366,6 @@ func (a *App) reportSync(summary string) {
 	} else {
 		a.say("%s", summary)
 	}
-}
-
-func (r *syncRun) next(a *App) {
-	a.pop()
-	r.i++
-	r.show(a)
-}
-
-func (r *syncRun) key(a *App, e state.Entry, k string) {
-	if k != "h" && k != "esc" && !a.profilesCurrent(r.profiles) {
-		a.pop()
-		return
-	}
-	missing := e.Status == state.Missing
-	switch k {
-	case "l":
-		if missing {
-			return
-		}
-		r.do(a.st.UseLocal(e))
-	case "r":
-		r.do(a.st.UseRepo(e))
-	case "d":
-		if !missing {
-			return
-		}
-		r.do(a.st.Remove(e))
-	case "R":
-		if !missing {
-			return
-		}
-		// Restore this and every later missing file (a new machine).
-		rest := append([]state.Entry{}, r.queue[:r.i+1]...)
-		for _, q := range r.queue[r.i:] {
-			if q.Status == state.Missing {
-				r.do(a.st.UseRepo(q))
-			} else {
-				rest = append(rest, q)
-			}
-		}
-		r.queue = rest
-	case "e":
-		if missing {
-			return
-		}
-		data, changed, err := a.edit(e)
-		if err != nil {
-			a.fail(err)
-			return
-		}
-		if !changed {
-			return
-		}
-		if !a.profilesCurrent(r.profiles) {
-			a.pop()
-			return
-		}
-		r.do(a.st.UseBoth(e, data))
-	case "m":
-		if e.Status != state.Merged && e.Status != state.Conflict {
-			return
-		}
-		data, done, err := a.merge(e)
-		if err != nil {
-			a.fail(err)
-			return
-		}
-		if !done {
-			return
-		}
-		if !a.profilesCurrent(r.profiles) {
-			a.pop()
-			return
-		}
-		r.do(a.st.UseBoth(e, data))
-	case "n":
-	case "h", "esc":
-		a.pop()
-		r.finish(a)
-		return
-	default:
-		return
-	}
-	r.next(a)
 }
 
 // merge joins both sides with the synced copy. Where both changed the

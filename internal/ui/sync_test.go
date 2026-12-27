@@ -80,6 +80,7 @@ func TestSyncLockedAsksOnce(t *testing.T) {
 	write(key, "sealed")
 	newApp := func() *App {
 		return &App{
+			t:       &term.Term{},
 			st:      &state.Store{M: paths.Mapper{Home: home, Repo: repo}, L: &fsx.Local{}, VaultPath: vault},
 			cfgPath: filepath.Join(cfg, "yurt.conf"),
 			keyPath: key,
@@ -92,12 +93,12 @@ func TestSyncLockedAsksOnce(t *testing.T) {
 	if c, ok := a.top().(*confirmView); !ok || !strings.Contains(strings.Join(c.lines, " "), "Unlock? [Y/n]") {
 		t.Fatalf("want one unlock question, got %#v", a.top())
 	}
-	a.top().Key(a, "n")
+	typeKeys(a, "n", "enter")
 	v, ok := a.top().(*diffView)
 	if !ok || v.e.Rel != "bashrc.dot" {
 		t.Fatalf("want the plain file reviewed after no, got %#v", a.top())
 	}
-	v.sync.key(a, v.e, "n")
+	typeKeys(a, "n", "esc")
 	if a.msg != "synced 0, skipped 1 locked" {
 		t.Fatalf("summary = %q", a.msg)
 	}
@@ -116,6 +117,7 @@ func TestSyncMergesBothChanges(t *testing.T) {
 	home, cfg := t.TempDir(), t.TempDir()
 	repo := filepath.Join(home, "repo")
 	a := &App{
+		t:       &term.Term{},
 		st:      &state.Store{M: paths.Mapper{Home: home, Repo: repo}, L: &fsx.Local{}},
 		cfgPath: filepath.Join(cfg, "yurt.conf"),
 		views:   []View{&menuView{}},
@@ -142,12 +144,11 @@ func TestSyncMergesBothChanges(t *testing.T) {
 	earlier := time.Now().Add(-time.Minute) // edited here before the pull
 	os.Chtimes(local, earlier, earlier)
 
-	a.sync()
-	v, ok := a.top().(*diffView)
+	v, ok := syncFirst(a)
 	if !ok || v.e.Status != state.Merged || !strings.HasPrefix(strings.Join(v.Hints(a), " "), "m: merge both") {
 		t.Fatalf("want the file shown as both changed, got %#v", a.top())
 	}
-	v.sync.key(a, v.e, "m")
+	typeKeys(a, "m", "esc")
 	for _, p := range []string{local, filepath.Join(repo, "zshrc.dot")} {
 		if b, _ := os.ReadFile(p); string(b) != "A\nb\nc\nd\nE\n" {
 			t.Fatalf("%s = %q", p, b)
@@ -160,7 +161,7 @@ func TestSyncMergesBothChanges(t *testing.T) {
 
 func TestMissingEncryptedRestore(t *testing.T) {
 	home, repo, cfg := t.TempDir(), t.TempDir(), t.TempDir()
-	a := &App{st: &state.Store{M: paths.Mapper{Home: home, Repo: repo}, L: &fsx.Local{}}, cfgPath: filepath.Join(cfg, "yurt.conf"), keyPath: filepath.Join(cfg, "key.age"), views: []View{&menuView{}}}
+	a := &App{t: &term.Term{}, st: &state.Store{M: paths.Mapper{Home: home, Repo: repo}, L: &fsx.Local{}}, cfgPath: filepath.Join(cfg, "yurt.conf"), keyPath: filepath.Join(cfg, "key.age"), views: []View{&menuView{}}}
 	key, err := crypt.Generate(a.keyPath, "pw")
 	if err != nil {
 		t.Fatal(err)
@@ -184,12 +185,12 @@ func TestMissingEncryptedRestore(t *testing.T) {
 		t.Fatalf("expected unlock prompt, got %T", a.top())
 	}
 	a.top().Key(a, "enter")
-	typeKeys(a, "p", "w", "enter")
+	typeKeys(a, "p", "w", "enter", "enter")
 	v, ok := a.top().(*diffView)
 	if !ok || v.e.Status != state.Missing {
 		t.Fatalf("expected missing after unlock, got %T", a.top())
 	}
-	v.sync.key(a, v.e, "R")
+	typeKeys(a, "R")
 	for _, name := range []string{"one", "two"} {
 		data, err := os.ReadFile(filepath.Join(home, name))
 		if err != nil || string(data) != name {
@@ -200,7 +201,7 @@ func TestMissingEncryptedRestore(t *testing.T) {
 
 func TestSyncMissingOriginalKey(t *testing.T) {
 	repo := t.TempDir()
-	a := &App{st: &state.Store{M: paths.Mapper{Home: t.TempDir(), Repo: repo}, L: &fsx.Local{}}, cfgPath: filepath.Join(t.TempDir(), "yurt.conf"), keyPath: filepath.Join(t.TempDir(), "key.age"), views: []View{&menuView{}}}
+	a := &App{t: &term.Term{}, st: &state.Store{M: paths.Mapper{Home: t.TempDir(), Repo: repo}, L: &fsx.Local{}}, cfgPath: filepath.Join(t.TempDir(), "yurt.conf"), keyPath: filepath.Join(t.TempDir(), "key.age"), views: []View{&menuView{}}}
 	if err := os.WriteFile(filepath.Join(repo, "file.age"), []byte("sealed"), 0600); err != nil {
 		t.Fatal(err)
 	}
