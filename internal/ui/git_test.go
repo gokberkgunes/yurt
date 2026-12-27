@@ -241,3 +241,15 @@ func TestGitDiagnosticSurvivesWrapping(t *testing.T) {
 		t.Errorf("a megabyte of stderr gave an error of %d bytes", len(err.Error()))
 	}
 }
+
+func TestFirstMessageSkipsBox(t *testing.T) {
+	for in, want := range map[string]string{
+		"@@@@@@@@\n@  WARNING: UNPROTECTED PRIVATE KEY FILE!  @\n@@@@@@@@\nPermissions 0644\n": "WARNING: UNPROTECTED PRIVATE KEY FILE!",
+		"fatal: no upstream\nhint: x\n": "fatal: no upstream",
+		"@@@\n":                         "no message",
+	} {
+		if got := firstMessage(in); got != want {
+			t.Errorf("got %q, want %q", got, want)
+		}
+	}
+}

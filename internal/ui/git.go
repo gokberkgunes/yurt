@@ -126,7 +126,7 @@ func (repo gitCheckout) runWith(ctx context.Context, start func(*exec.Cmd) error
 	// taking the terminal back. Wrapping keeps all of it in the chain.
 	var exit *exec.ExitError
 	if errors.As(err, &exit) && stderr.buf.Len() > 0 {
-		line, _, _ := strings.Cut(strings.TrimSpace(stderr.buf.String()), "\n")
+		line := firstMessage(stderr.buf.String())
 		err = fmt.Errorf("git %s: %s: %w", args[0], line, err)
 	} else if err != nil {
 		err = fmt.Errorf("git %s: %w", args[0], err)
@@ -329,6 +329,17 @@ func gitPaths(out string) []string {
 func gitExitOne(err error) bool {
 	var exit *exec.ExitError
 	return errors.As(err, &exit) && exit.ExitCode() == 1
+}
+
+// firstMessage is the first line of a command's errors that says
+// something: ssh puts its warnings in a box of @ signs.
+func firstMessage(stderr string) string {
+	for line := range strings.Lines(stderr) {
+		if line = strings.Trim(line, "@ \t\r\n"); line != "" {
+			return line
+		}
+	}
+	return "no message"
 }
 
 // headWriter keeps the first max bytes written to it and drops the rest,

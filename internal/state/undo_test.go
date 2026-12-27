@@ -90,3 +90,35 @@ func TestUndo(t *testing.T) {
 		}
 	}
 }
+
+// Git leaves a pulled file at 0644. A restored secret must still be private.
+func TestRestoredSecretIsPrivate(t *testing.T) {
+	key, err := crypt.Generate(filepath.Join(t.TempDir(), "key.age"), "pw")
+	if err != nil {
+		t.Fatal(err)
+	}
+	home := t.TempDir()
+	s := &Store{M: paths.Mapper{Home: home, Repo: filepath.Join(home, "repo")}, L: &fsx.Local{}, Key: key}
+	for name, want := range map[string]os.FileMode{"id_rsa": 0o600, "plain": 0o644} {
+		p := filepath.Join(home, name)
+		if err := os.WriteFile(p, []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		enc := name == "id_rsa"
+		if _, err := s.Add(p, enc, nil); err != nil {
+			t.Fatal(err)
+		}
+		e := Entry{Rel: name, Local: p, Enc: enc}
+		if enc {
+			e.Rel += paths.Age
+		}
+		os.Chmod(s.repoPath(e.Rel), 0o644)
+		os.Remove(p)
+		if err := s.UseRepo(e); err != nil {
+			t.Fatal(err)
+		}
+		if st, err := os.Stat(p); err != nil || st.Mode().Perm() != want {
+			t.Errorf("%s restored as %v, want %v (%v)", name, st.Mode(), want, err)
+		}
+	}
+}

@@ -476,6 +476,11 @@ func (s *Store) UseRepo(e Entry) error {
 	if err != nil {
 		return err
 	}
+	if e.Enc && !e.Vault {
+		// Git doesn't keep private modes: a pulled file is 0644. ssh, for
+		// one, refuses such a key. The vault does keep them.
+		mode &= 0o700
+	}
 	if err := s.L.Write(e.Local, data, mode, mtime, s.dirMode); err != nil {
 		return err
 	}
