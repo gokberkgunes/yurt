@@ -16,10 +16,12 @@ import (
 )
 
 // syncItem is one file to review. done says how it was settled, "" while
-// it waits. A settled file stays listed, so its change can be undone.
+// it waits. A settled file stays listed, so another choice can replace
+// the first: undo puts the file back before that.
 type syncItem struct {
 	e    state.Entry
 	done string
+	undo *state.Undo
 }
 
 // skipped is the done of a file passed over in the diff. It can still be
@@ -27,12 +29,6 @@ type syncItem struct {
 const skipped = "skipped"
 
 func (it syncItem) open() bool { return it.done == "" || it.done == skipped }
-
-// undoStep is what one key press changed: one file, or a selection.
-type undoStep struct {
-	items []int
-	undos []*state.Undo
-}
 
 // syncRun is a sync under review, and its list of files by folder. enter
 // opens a file's diff over the list; the cursor stays on the file shown.
@@ -45,10 +41,8 @@ type syncRun struct {
 	rows     []syncRow
 	c        cursor       // on rows
 	marks    map[int]bool // selected items
-	undo     []undoStep   // the last change is at the end
 
-	prevKey string // which file the preview is of
-	prev    []term.Line
+	preview // the right side
 }
 
 func (r *syncRun) cur() *cursor { return &r.c }
@@ -66,13 +60,13 @@ func (r *syncRun) start(a *App) {
 		a.push(r)
 	} else {
 		r.goTo(0)
-		a.push(newDiffView(a, r.items[0].e, r))
+		r.openDiff(a)
 	}
 }
 
 func (r *syncRun) Hints(a *App) []string {
 	if len(r.marks) > 0 {
-		return []string{"l: keep local", "r: keep repo", "d: delete missing from repo", "u: unselect"}
+		return []string{"l: keep local", "r: keep repo", "x: delete repo copies", "u: unselect"}
 	}
 	row := r.row()
 	var hints []string
@@ -85,22 +79,27 @@ func (r *syncRun) Hints(a *App) []string {
 		if n := len(r.waiting(row.group)); n > 0 {
 			hints = append(hints, "space: select all", fmt.Sprintf("l: keep local (%d)", n), fmt.Sprintf("r: keep repo (%d)", n))
 		}
-	} else if it := r.items[row.item]; !it.open() {
-		hints = []string{"h: folder"}
 	} else {
-		switch it.e.Status {
+		switch it := r.items[row.item]; it.e.Status {
 		case state.Missing:
-			hints = []string{"space: select", "r: restore", "R: restore all missing", "d: delete from repo"}
+			hints = []string{"space: select", "r: restore", "R: restore all missing", "x: delete repo copy"}
 		case state.Merged, state.Conflict:
 			hints = []string{"space: select", "enter: diff", "l: keep local", "r: keep repo", "m: merge", "e: edit"}
 		default:
 			hints = []string{"space: select", "enter: diff", "l: keep local", "r: keep repo", "e: edit"}
 		}
 	}
-	if len(r.undo) > 0 {
-		hints = append(hints, "u: undo")
+	if r.limit > 0 {
+		hints = append(hints, "u/d: scroll")
 	}
 	return append(hints, "t: hide list", "esc: finish")
+}
+
+// openDiff shows the diff of the file under the cursor.
+func (r *syncRun) openDiff(a *App) {
+	v := a.diffOf(r.items[r.row().item])
+	v.sync = r
+	a.push(v)
 }
 
 // hide leaves the list for the diff of the file at the cursor, or else of
@@ -119,7 +118,7 @@ func (r *syncRun) hide(a *App) {
 	}
 	a.hideList = true
 	a.pop()
-	a.push(newDiffView(a, r.items[r.row().item].e, r))
+	r.openDiff(a)
 }
 
 // show goes from a diff back to the list, hidden or not.
@@ -215,21 +214,16 @@ func (r *syncRun) Draw(a *App, w, h int) []term.Line {
 		}
 	}
 	left := r.c.rows(lines, rows)
-	row, right := r.row(), []term.Line{}
-	switch {
-	case row.item < 0: // the names, also of a folded folder
+	row := r.row()
+	var right []term.Line
+	if row.item < 0 { // the names, also of a folded folder
 		x := r.groups[row.group]
-		for i := x.start; i < x.end && len(right) < rows; i++ {
+		for i := x.start; i < x.end; i++ {
 			right = append(right, r.itemLine(i, x.dir, w-3-lw))
 		}
-	case !r.items[row.item].open():
-		right = append(right, term.Text(" "+r.items[row.item].done, sDim))
-	default:
-		if key := fmt.Sprint(row.item, a.gen, w, h); key != r.prevKey {
-			r.prevKey = key
-			r.prev = entryPreview(a, r.items[row.item].e, w-3-lw, rows)
-		}
-		right = r.prev
+		right = r.pane.rows(fmt.Sprint("folder", row.group), nil, right, rows)
+	} else {
+		right = r.draw(a, fmt.Sprint(row.item), r.items[row.item], w-3-lw, rows)
 	}
 	return frame(a, w, h, "sync", left, right)
 }
@@ -261,11 +255,7 @@ func (r *syncRun) Key(a *App, k string) {
 			r.layout()
 			return
 		}
-		if it := r.items[row.item]; it.open() {
-			a.push(newDiffView(a, it.e, r))
-		} else {
-			a.say("%s. u undoes the last change", it.done)
-		}
+		r.openDiff(a)
 	case "t":
 		r.hide(a)
 	case " ":
@@ -280,10 +270,10 @@ func (r *syncRun) Key(a *App, k string) {
 			r.marks = nil
 			return
 		}
-		if !r.stale(a) {
-			r.undoLast(a)
-		}
-	case "l", "r", "d", "R", "m", "e":
+		r.scroll(-page(a) / 2)
+	case "d":
+		r.scroll(page(a) / 2)
+	case "l", "r", "x", "R", "m", "e":
 		r.settleKey(a, k, row)
 	}
 }
@@ -293,8 +283,6 @@ func (r *syncRun) toggle(row syncRow) {
 	items := []int{row.item}
 	if row.item < 0 {
 		items = r.waiting(row.group)
-	} else if !r.items[row.item].open() {
-		return
 	}
 	if r.marks == nil {
 		r.marks = map[int]bool{}
@@ -317,7 +305,7 @@ func (r *syncRun) settleKey(a *App, k string, row syncRow) {
 		targets = slices.Sorted(maps.Keys(r.marks))
 	case row.item < 0:
 		targets = r.waiting(row.group)
-	case r.items[row.item].open():
+	default:
 		targets = []int{row.item}
 	}
 	if (k == "m" || k == "e") && (len(r.marks) > 0 || row.item < 0) {
@@ -325,7 +313,7 @@ func (r *syncRun) settleKey(a *App, k string, row syncRow) {
 		return
 	}
 	if len(targets) == 0 && k != "R" {
-		a.say("already settled. u undoes the last change")
+		a.say("all settled. go to a file to change its choice")
 		return
 	}
 	selected := len(r.marks) > 0
@@ -355,17 +343,7 @@ func (r *syncRun) diffKey(a *App, k string) {
 	case "n":
 		r.items[i].done = skipped
 		r.nextDiff(a, i)
-	case "u":
-		if r.stale(a) {
-			return
-		}
-		if n := r.undoLast(a); n > 0 {
-			a.pop() // the cursor moved to the undone file
-			if n == 1 || a.hideList {
-				a.push(newDiffView(a, r.items[r.row().item].e, r))
-			}
-		}
-	case "l", "r", "d", "R", "m", "e":
+	case "l", "r", "x", "R", "m", "e":
 		if !r.stale(a) && r.settle(a, k, []int{i}) {
 			r.nextDiff(a, i)
 		}
@@ -397,34 +375,25 @@ func (r *syncRun) nextDiff(a *App, i int) {
 	a.pop()
 	switch {
 	case r.toNext(i):
-		a.push(newDiffView(a, r.items[r.row().item].e, r))
+		r.openDiff(a)
 	case a.hideList:
 		r.askFinish(a)
 	}
 }
 
-// askFinish ends a review without a list, but first offers to undo, or
-// the last choice could never be undone.
+// askFinish ends a review without a list, but first offers the list, or
+// the last choice could never be changed.
 func (r *syncRun) askFinish(a *App) {
-	if len(r.undo) == 0 {
+	if !slices.ContainsFunc(r.items, func(it syncItem) bool { return !it.open() }) {
 		r.finish(a)
 		return
 	}
 	done := func() { r.finish(a) }
 	a.push(&confirmView{
-		lines: []string{"All files reviewed.", "enter: finish  u: undo the last change  t: show list"},
+		lines: []string{"All files reviewed.", "enter: finish  t: show list, to change a choice"},
 		keys: map[string]func(){"enter": done, "esc": done, "h": done, "n": done, "t": func() {
 			a.hideList = false
 			a.push(r)
-		}, "u": func() {
-			if r.stale(a) {
-				return
-			}
-			if r.undoLast(a) > 0 {
-				a.push(newDiffView(a, r.items[r.row().item].e, r))
-			} else {
-				r.askFinish(a)
-			}
 		}},
 	})
 }
@@ -455,13 +424,13 @@ func (r *syncRun) choice(a *App, k string, e state.Entry) (word string, do func(
 		return "restored", func() error { return a.st.UseRepo(e) }
 	case k == "r":
 		return "kept repo", func() error { return a.st.UseRepo(e) }
-	case k == "d" && missing:
+	case k == "x" && missing:
 		return "deleted from repo", func() error { return a.st.Remove(e) }
 	}
 	return "", nil
 }
 
-// settle does what key k says to the files, as one step to undo. It
+// settle does what key k says to the files. It
 // reports false if nothing was settled or something failed.
 func (r *syncRun) settle(a *App, k string, targets []int) bool {
 	if k == "m" || k == "e" {
@@ -479,7 +448,6 @@ func (r *syncRun) settle(a *App, k string, targets []int) bool {
 			}
 		}
 	}
-	var step undoStep
 	var first error
 	word, n, failed, left := "", 0, 0, 0
 	for _, i := range targets {
@@ -489,9 +457,9 @@ func (r *syncRun) settle(a *App, k string, targets []int) bool {
 			left++
 			continue
 		}
-		u, err := a.st.Undoable(it.e, do)
-		if u != nil {
-			step.items, step.undos = append(step.items, i), append(step.undos, u)
+		var err error
+		if it.done != w {
+			err = it.settle(a, w, do)
 		}
 		if err != nil {
 			failed++
@@ -500,7 +468,6 @@ func (r *syncRun) settle(a *App, k string, targets []int) bool {
 			}
 			continue
 		}
-		it.done = w
 		delete(r.marks, i) // what is left stays selected
 		n++
 		if word == "" {
@@ -509,18 +476,15 @@ func (r *syncRun) settle(a *App, k string, targets []int) bool {
 			word = "synced"
 		}
 	}
-	if len(step.items) > 0 {
-		r.undo = append(r.undo, step)
-	}
 	switch {
 	case failed > 0 && n > 0:
 		a.fail(fmt.Errorf("%s %d, failed %d: %w", word, n, failed, first))
 	case failed > 0:
 		a.fail(first)
 	case n == 0 && len(targets) > 0 && k == "l":
-		a.say("missing locally: r restores, d deletes from repo")
-	case n == 0 && k == "d":
-		a.say("d is only for files missing locally")
+		a.say("missing locally: r restores, x deletes the repo copy")
+	case n == 0 && k == "x":
+		a.say("x is only for files missing locally")
 	case left > 0 && k == "l":
 		a.say("%s %d, left %d missing locally", word, n, left)
 	case left > 0:
@@ -533,15 +497,23 @@ func (r *syncRun) settle(a *App, k string, targets []int) bool {
 
 // write merges or edits one file and writes the result to both sides.
 func (r *syncRun) write(a *App, k string, i int) bool {
-	e := r.items[i].e
+	it := &r.items[i]
+	e := it.e
+	if (k == "m" && e.Status != state.Merged && e.Status != state.Conflict) || (k == "e" && e.Status == state.Missing) {
+		return false
+	}
+	// Both read the files, so an earlier choice has to go first.
+	if err := it.putBack(a); err != nil {
+		a.fail(err)
+		return false
+	}
 	var data []byte
 	var ok bool
 	var err error
 	word := "edited"
-	switch {
-	case k == "e" && e.Status != state.Missing:
+	if k == "e" {
 		data, ok, err = a.edit(e)
-	case k == "m" && (e.Status == state.Merged || e.Status == state.Conflict):
+	} else {
 		word = "merged"
 		data, ok, err = a.merge(e)
 	}
@@ -553,68 +525,39 @@ func (r *syncRun) write(a *App, k string, i int) bool {
 	if !ok || r.stale(a) {
 		return false
 	}
-	u, err := a.st.Undoable(e, func() error { return a.st.UseBoth(e, data) })
-	if u != nil {
-		r.undo = append(r.undo, undoStep{[]int{i}, []*state.Undo{u}})
-	}
-	if err != nil {
+	if err := it.settle(a, word, func() error { return a.st.UseBoth(e, data) }); err != nil {
 		a.fail(err)
 		return false
 	}
-	r.items[i].done = word
 	return true
 }
 
-// undoLast undoes the last step, moves to its first file and returns how
-// many files it undid. What can't
-// be written back stays to be tried again; a file edited since does not,
-// as undoing it would lose the edit.
-func (r *syncRun) undoLast(a *App) (n int) {
-	if len(r.undo) == 0 {
-		a.say("nothing to undo")
-		return 0
-	}
-	step := r.undo[len(r.undo)-1]
-	r.undo = r.undo[:len(r.undo)-1]
-	var retry undoStep
-	var undone []int
-	var first error
-	for j, u := range step.undos {
-		err := a.st.Undo(u)
-		if err == nil {
-			r.items[step.items[j]].done = ""
-			undone = append(undone, step.items[j])
-			continue
-		}
-		if first == nil {
-			first = fmt.Errorf("%s: %w", a.st.M.Short(u.Entry.Local), err)
-		}
-		if !errors.Is(err, state.ErrChangedSince) {
-			retry.items, retry.undos = append(retry.items, step.items[j]), append(retry.undos, u)
+// putBack undoes the choice made for a file, if any, so it waits again. A
+// file edited since is left alone, as that would lose the edit.
+func (it *syncItem) putBack(a *App) error {
+	if it.undo != nil {
+		if err := a.st.Undo(it.undo); errors.Is(err, state.ErrChangedSince) {
+			return errors.New("edited after your choice. sync again to choose")
+		} else if err != nil {
+			return err
 		}
 	}
-	if len(retry.items) > 0 {
-		r.undo = append(r.undo, retry)
+	it.undo, it.done = nil, ""
+	return nil
+}
+
+// settle makes a choice for a file, in place of any earlier one.
+func (it *syncItem) settle(a *App, word string, do func() error) error {
+	if err := it.putBack(a); err != nil {
+		return err
 	}
-	r.prevKey = "" // the preview may be from before the change
-	if len(undone) > 0 {
-		if top := slices.Min(undone); len(undone) > 1 && !a.hideList {
-			r.goNear(top) // don't unfold hundreds of files
-		} else {
-			r.goTo(top)
-		}
+	u, err := a.st.Undoable(it.e, do)
+	it.undo = u
+	if err != nil { // don't leave it half done
+		return errors.Join(err, it.putBack(a))
 	}
-	switch {
-	case first != nil && len(undone) > 0:
-		a.fail(fmt.Errorf("undid %d, then %w", len(undone), first))
-	case first != nil:
-		a.fail(first)
-	case len(undone) == 1:
-		a.say("undid %s", a.st.M.Short(r.items[undone[0]].e.Local))
-	default:
-		a.say("undid %d", len(undone))
-	}
-	return len(undone)
+	it.done = word
+	return nil
 }
 
 // finish scans again and sums up the review.

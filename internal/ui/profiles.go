@@ -53,6 +53,7 @@ func profilePreview(a *App, rows int) []term.Line {
 
 type profileView struct {
 	c cursor
+	pane
 	// Nonempty when the file browser is assigning paths to a profile.
 	rules       []string
 	files       bool
@@ -115,7 +116,7 @@ func (v *profileView) Draw(a *App, w, h int) []term.Line {
 	if len(right) == 0 {
 		right = textLines([]string{"No paths yet. Use p in Add files."})
 	}
-	return frame(a, w, h, title, left, right)
+	return frame(a, w, h, title, left, v.pane.rows(name, nil, right, rows))
 }
 
 func (v *profileView) Key(a *App, k string) {
@@ -132,7 +133,7 @@ func (v *profileView) Key(a *App, k string) {
 		v.fileCursor.move(k, v.fileCursor.n, page(a))
 		return
 	}
-	if v.c.move(k, len(p.Names), page(a)) {
+	if v.c.move(k, len(p.Names), page(a)) || v.scrollKey(k, page(a)) {
 		return
 	}
 	if k == "e" {

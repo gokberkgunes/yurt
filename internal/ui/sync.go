@@ -20,21 +20,27 @@ import (
 // ---- diff view ----
 
 type diffView struct {
-	e      state.Entry
-	rows   []diff.Row  // diff_mode = word
-	lines  []diff.Line // diff_mode = line
-	note   string      // shown instead of a diff
-	scroll int
-	sync   *syncRun // nil when only viewing
+	e     state.Entry
+	head  []term.Line // the dates, always on top
+	rows  []diff.Row  // diff_mode = word
+	lines []diff.Line // diff_mode = line
+	note  string      // shown instead of a diff
+	p     pane
+	sync  *syncRun // nil when only viewing
 }
 
-func newDiffView(a *App, e state.Entry, run *syncRun) *diffView {
-	v := &diffView{e: e, sync: run}
+// diffOf compares the two sides, of a settled file as they were before.
+func (a *App) diffOf(it syncItem) *diffView {
+	e := it.e
+	v := &diffView{e: e, head: a.dates(e)}
+	if it.done != "" && it.done != skipped {
+		v.head = append([]term.Line{term.Text(" "+it.done+". choose again to change it", sDim)}, v.head...)
+	}
 	if e.Status == state.Missing {
 		v.note = "missing locally"
 		return v
 	}
-	local, repo, err := a.st.Pair(e)
+	local, repo, err := a.pair(it)
 	switch {
 	case err != nil:
 		v.note = err.Error()
@@ -48,17 +54,11 @@ func newDiffView(a *App, e state.Entry, run *syncRun) *diffView {
 	return v
 }
 
-const timeFmt = "2006-01-02 15:04"
-
-func (v *diffView) header() []term.Line {
-	if v.e.Status == state.Missing {
-		return []term.Line{term.Text(" "+v.note, sRed)}
+func (a *App) pair(it syncItem) (local, repo []byte, err error) {
+	if it.undo != nil {
+		return a.st.PairBefore(it.undo)
 	}
-	return []term.Line{
-		{{Text: " --- repo  ", St: sDel}, {Text: v.e.RepoMod.Format(timeFmt), St: term.Plain}},
-		{{Text: " +++ local ", St: sAdd}, {Text: v.e.LocalMod.Format(timeFmt), St: term.Plain}},
-		nil,
-	}
+	return a.st.Pair(it.e)
 }
 
 func pieceStyle(k diff.Kind, text string) term.Style {
@@ -221,7 +221,10 @@ func wrap(lines []term.Line, w int) []term.Line {
 }
 
 func (v *diffView) body(w int) []term.Line {
-	if v.note != "" && v.e.Status != state.Missing {
+	if v.e.Status == state.Missing {
+		return nil // the head says so
+	}
+	if v.note != "" {
 		return []term.Line{term.Text(v.note, sDim)}
 	}
 	if v.lines != nil {
@@ -230,37 +233,34 @@ func (v *diffView) body(w int) []term.Line {
 	return wrap(wordLines(v.rows), w)
 }
 
-func (v *diffView) Draw(a *App, w, h int) []term.Line {
-	top := v.header()
-	body := v.body(w - 3)
+// indented is body with a space before each row.
+func (v *diffView) indented(w int) []term.Line {
+	body := v.body(w - 1)
 	for i, l := range body {
 		body[i] = append(term.Line{{Text: " ", St: term.Plain}}, l...)
 	}
-	// The header can fill the pane, or more: then no body rows show.
-	bh := max(paneRows(h)-len(top), 0)
-	v.scroll = min(max(v.scroll, 0), max(len(body)-bh, 0))
-	end := min(len(body), v.scroll+bh)
+	return body
+}
+
+func (v *diffView) Draw(a *App, w, h int) []term.Line {
 	d, f := filepath.Split(v.e.Local)
-	return frame(a, w, h, shortDir(a, d)+f, append(top, body[v.scroll:end]...), nil)
+	return frame(a, w, h, shortDir(a, d)+f, v.p.rows("", v.head, v.indented(w-2), paneRows(h)), nil)
 }
 
 func (v *diffView) Hints(a *App) []string {
 	if v.sync == nil {
-		return []string{"j/k: scroll", "h: back"}
+		return []string{"j/k: scroll", "u/d: half page", "h: back"}
 	}
 	hints := []string{"l: keep local", "r: keep repo", "e: edit"}
 	switch v.e.Status {
 	case state.Missing:
-		hints = []string{"r: restore", "R: restore all missing", "d: delete from repo"}
+		hints = []string{"r: restore", "R: restore all missing", "x: delete repo copy"}
 	case state.Merged:
 		hints = append([]string{"m: merge both"}, hints...)
 	case state.Conflict:
 		hints = append([]string{"m: merge, then fix the marked lines"}, hints...)
 	}
 	hints = append(hints, "n: skip")
-	if len(v.sync.undo) > 0 {
-		hints = append(hints, "u: undo")
-	}
 	if !a.hideList {
 		return append(hints, "esc: list")
 	}
@@ -268,26 +268,21 @@ func (v *diffView) Hints(a *App) []string {
 }
 
 func (v *diffView) Key(a *App, k string) {
-	_, h := a.t.Size()
-	page := (h - 5) / 2
+	if v.p.scrollKey(k, page(a)-len(v.head)) {
+		return
+	}
 	switch k {
 	case "j", "down":
-		v.scroll++
+		v.p.scroll(1)
 		return
 	case "k", "up":
-		v.scroll--
-		return
-	case "ctrl-d", "pgdn":
-		v.scroll += page
-		return
-	case "ctrl-u", "pgup":
-		v.scroll -= page
+		v.p.scroll(-1)
 		return
 	case "g", "home":
-		v.scroll = 0
+		v.p.off = 0
 		return
 	case "G", "end":
-		v.scroll = 1 << 30
+		v.p.off = v.p.limit
 		return
 	}
 	if v.sync == nil {

@@ -37,10 +37,11 @@ The bottom line normally shows useful keys for the current screen.
 5. Run `yurt` again. Highlight **Sync** for a preview from the last scan.
    Press Enter to check again and list the changed files. Press Enter on
    a file to see its whole diff.
-   Use `[` and `]` to scroll a long menu preview.
+   Press `d` and `u` to scroll the right side down and up.
 
 In the diff, green `+` lines are local and red `-` lines come from the
 repository. The colors identify the source, even if the repository is newer.
+The dates of both copies stay at the top while you scroll.
 
 ![A Git configuration diff with two new lines in the local file](screenshot-diff.png)
 
@@ -49,7 +50,6 @@ repository. The colors identify the source, even if the repository is newer.
 | `l` keeps local | Yurt saves the new alias in the repository. |
 | `r` keeps repo | Yurt replaces your local file with the saved copy. You lose the new alias. |
 | `n` in a diff skips | Both copies stay as they are. Yurt asks again next time. |
-| `u` undoes | Yurt puts both copies back as they were before the last choice. |
 
 To settle several files at once, select them in the list with Space and
 press `l` or `r`. `u` or Esc clears the selection.
@@ -62,9 +62,10 @@ Space selects all its files, `l` and `r` settle them all, and Enter folds
 the folder. Press `t` to hide the list and go through the diffs one file
 at a time, and `t` in a diff to show it again.
 
-**Each choice takes effect immediately.** `u` goes back one choice at a
-time, and a selection counts as one. It works until the review ends,
-and leaves alone any file you edited after the choice. Esc goes from a
+**Each choice takes effect immediately.** To change one, go back to the
+file and press the other key. Yurt first puts both copies back as they were.
+This works until the review ends, except for a file you edited after the
+choice. Esc goes from a
 diff to the list, and from the list ends the review. Earlier changes stay. To inspect a diff without acting on it, open the changed
 file from **Tracked** or **Status**.
 
@@ -126,10 +127,10 @@ you've restored anything.
 | `r` | Restore this file. |
 | `R` | Restore all missing files in the review. Previously skipped files stay skipped. |
 | `n` in the diff | Leave the file missing and keep the stored copy. |
-| `d` | Delete the stored copy immediately. `u` brings it back during the same review. |
+| `x` | Delete the copy stored in the repository immediately. Press `r` on the file to bring it back during the same review. |
 
 **To keep the local file and stop tracking it**, open **Tracked**,
-highlight the file, press `d` and confirm with `y`. On a directory this
+highlight the file, press `x` and confirm with `y`. On a directory this
 removes the stored copies of all tracked files inside it. Ignore rules
 alone leave tracked files in place.
 
@@ -204,7 +205,7 @@ fetch fails, Yurt uses the last upstream state it saw. If Git cannot
 read the checkout status, resolve the reported error before syncing.
 
 - **Receiving changes.** A red **Git & Sync** entry lists files waiting
-  for a pull or for Git conflicts to be resolved. Scroll with `[` and `]`.
+  for a pull or for Git conflicts to be resolved. Scroll with `d` and `u`.
   Follow the preview's instructions in a shell. You can review unaffected files in the meantime.
   Open **Sync** again after finishing the Git operation.
 - **Sending changes.** When you finish a **Sync**, Yurt commits everything

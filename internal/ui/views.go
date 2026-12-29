@@ -42,8 +42,15 @@ func (v *homeView) cur() *cursor    { return &v.c }
 func (v *listView) cur() *cursor    { return &v.c }
 func (v *browserView) cur() *cursor { return &v.c }
 
-// move handles j/k, g/G and the page keys for a list of n items in h rows.
-func (c *cursor) move(k string, n, h int) bool { return c.Move(k, n, h) }
+// move handles j/k and g/G for a list of n items in h rows. belgi's page
+// keys are left out: u and d scroll the right side instead.
+func (c *cursor) move(k string, n, h int) bool {
+	switch k {
+	case "ctrl-d", "ctrl-u", "pgdn", "pgup":
+		return false
+	}
+	return c.Move(k, n, h)
+}
 
 // rows highlights the cursor row, preserving the background of marked cells.
 func (c *cursor) rows(items []term.Line, h int) []term.Line {
@@ -75,7 +82,10 @@ type homeRow struct {
 	cands  bool
 }
 
-type homeView struct{ c cursor }
+type homeView struct {
+	c cursor
+	pane
+}
 
 // statuses in the order the status page shows them.
 var statuses = []struct {
@@ -153,14 +163,14 @@ func (v *listView) Hints(a *App) []string {
 	if v.encryption {
 		return a.encryptionHints()
 	}
-	return []string{"l: diff", "d: remove", "h: back"}
+	return []string{"l: diff", "u/d: scroll", "x: stop tracking", "h: back"}
 }
 
 func (v *browserView) Hints(a *App) []string {
 	if len(v.marks) > 0 {
-		return []string{"a: add", "e: encrypt", "E: vault", "d: remove", "p: profile", "i: ignore", "u: unselect", "esc: back"}
+		return []string{"a: add", "e: encrypt", "E: vault", "x: stop tracking", "p: profile", "i: ignore", "u: unselect", "esc: back"}
 	}
-	return []string{"space: select", "a: add", "e: encrypt", "E: vault", "d: remove", "p: profile", "i: ignore", "/: find", "z: show/hide", "esc: back"}
+	return []string{"space: select", "a: add", "e: encrypt", "E: vault", "x: stop tracking", "p: profile", "i: ignore", "u/d: scroll", "/: find", "z: show/hide", "esc: back"}
 }
 
 // KeyMenu lists what can follow z.
@@ -235,7 +245,7 @@ func (v *homeView) Draw(a *App, w, h int) []term.Line {
 	r := rows[v.c.Index]
 	if !r.cands && r.status == state.Missing { // no folders left to show
 		right := fileRows(a, (&listView{status: r.status}).files(a), true)
-		return frame(a, w, h, "status", left, right)
+		return frame(a, w, h, "status", left, v.pane.rows(r.label, nil, right, paneRows(h)))
 	}
 	files := a.cands
 	if !r.cands {
@@ -248,7 +258,7 @@ func (v *homeView) Draw(a *App, w, h int) []term.Line {
 	}
 	root := a.startDir()
 	b := &browserView{showAdded: true, only: onlySet(slices.Values(files), root)}
-	return frame(a, w, h, "status", left, b.dirPreview(a, root, paneRows(h)))
+	return frame(a, w, h, "status", left, v.pane.rows(r.label, nil, b.dirPreview(a, root, v.need(paneRows(h))), paneRows(h)))
 }
 
 func underAny(path string, roots []string) bool {
@@ -273,7 +283,7 @@ func onlySet(files iter.Seq[string], root string) map[string]bool {
 
 func (v *homeView) Key(a *App, k string) {
 	rows := v.rowsFor(a)
-	if v.c.move(k, len(rows), page(a)) {
+	if v.c.move(k, len(rows), page(a)) || v.scrollKey(k, page(a)) {
 		return
 	}
 	switch k {
@@ -313,8 +323,7 @@ type listView struct {
 	encryption bool // the encryption screen; its keys are in enc.go
 	c          cursor
 
-	prevKey string      // which file and scan the preview is of
-	prev    []term.Line // preview: reading and diffing on every key is slow
+	preview // the right side
 }
 
 func (v *listView) files(a *App) []state.Entry {
@@ -352,11 +361,8 @@ func (v *listView) Draw(a *App, w, h int) []term.Line {
 		title, empty = "encryption", " no encrypted files"
 		right = encPreview(a, files, v.c.Index)
 	} else if len(files) > 0 {
-		if key := fmt.Sprint(v.c.Index, a.gen, w, h); key != v.prevKey {
-			v.prevKey = key
-			v.prev = entryPreview(a, files[v.c.Index], w-3-leftWidth(w), rows)
-		}
-		right = v.prev
+		e := files[v.c.Index]
+		right = v.draw(a, e.Local, syncItem{e: e}, w-3-leftWidth(w), rows)
 	}
 	if len(files) == 0 {
 		left = []term.Line{term.Text(empty, sDim)}
@@ -364,28 +370,25 @@ func (v *listView) Draw(a *App, w, h int) []term.Line {
 	return frame(a, w, h, title, left, right)
 }
 
-// entryPreview is the diff of a changed file, or the file itself.
-func entryPreview(a *App, e state.Entry, w, rows int) []term.Line {
-	switch {
-	case e.Status == state.Missing:
-		return []term.Line{term.Text(" missing locally", sRed)}
-	case e.Status == state.Locked:
-		return []term.Line{term.Text(" locked", sMagenta)}
+// entryPreview is the diff of a changed file, or the file itself. head,
+// with the dates, stays on top.
+func entryPreview(a *App, it syncItem, w int) (head, body []term.Line) {
+	switch it.e.Status {
+	case state.Missing:
+		return a.diffOf(it).head, nil
+	case state.Locked:
+		return a.dates(it.e), []term.Line{term.Text(" locked", sMagenta)}
 	}
-	if _, ok := diffable[e.Status]; !ok {
-		return filePreview(e.Local, rows)
+	if _, ok := diffable[it.e.Status]; !ok {
+		return nil, filePreview(it.e.Local, 1<<30) // it reads only the start
 	}
-	body := newDiffView(a, e, nil).body(w - 1)
-	out := []term.Line{}
-	for i := 0; i < len(body) && i < rows; i++ {
-		out = append(out, append(term.Line{{Text: " ", St: term.Plain}}, body[i]...))
-	}
-	return out
+	v := a.diffOf(it)
+	return v.head, v.indented(w)
 }
 
 func (v *listView) Key(a *App, k string) {
 	files := v.files(a)
-	if v.c.move(k, len(files), page(a)) {
+	if v.c.move(k, len(files), page(a)) || !v.encryption && v.scrollKey(k, page(a)) {
 		return
 	}
 	switch k {
@@ -395,7 +398,7 @@ func (v *listView) Key(a *App, k string) {
 		if v.c.Index < len(files) {
 			a.openDiff(files[v.c.Index])
 		}
-	case "d":
+	case "x":
 		if !v.encryption && v.c.Index < len(files) {
 			confirmRemove(a, files[v.c.Index:v.c.Index+1])
 		}
@@ -413,7 +416,7 @@ var diffable = map[state.Status]struct{}{
 
 func (a *App) openDiff(e state.Entry) {
 	if _, ok := diffable[e.Status]; ok {
-		a.push(newDiffView(a, e, nil))
+		a.push(a.diffOf(syncItem{e: e}))
 	}
 }
 
@@ -424,7 +427,7 @@ func confirmRemove(a *App, es []state.Entry) {
 	}
 	q := fmt.Sprintf("Remove %d files from repo? [y/n]", len(es))
 	if len(es) == 1 {
-		q = fmt.Sprintf("Remove %s from repo? [y/n]", a.st.M.Short(es[0].Local))
+		q = fmt.Sprintf("Stop tracking %s? The local file stays. [y/n]", a.st.M.Short(es[0].Local))
 	}
 	before := a.st.Profiles
 	a.confirmYes([]string{q}, func() {
@@ -476,6 +479,7 @@ type browserView struct {
 	showAdded bool            // show files already in the repo
 	hideDot   bool            // hide dotfiles
 	z         bool            // z pressed, waiting for a, i or h
+	pane                      // the right side
 	gen       int             // App.gen this listing was made at
 	kind      browserKind
 	only      map[string]bool // with cands or tracked: those files and their folders
@@ -751,9 +755,9 @@ func (v *browserView) Draw(a *App, w, h int) []term.Line {
 	left := v.c.rows(lines, rows)
 	cur, p := v.selected()
 	if cur.IsDir() {
-		return frame(a, w, h, hd, left, v.dirPreview(a, p, rows))
+		return frame(a, w, h, hd, left, v.pane.rows(p, nil, v.dirPreview(a, p, v.need(rows)), rows))
 	}
-	return frame(a, w, h, hd, left, filePreview(p, rows))
+	return frame(a, w, h, hd, left, v.pane.rows(p, nil, filePreview(p, v.need(rows)), rows))
 }
 
 // shortDir shows a folder with ~ for home.
@@ -942,7 +946,13 @@ func (v *browserView) Key(a *App, k string) {
 		}
 		v.c.move("j", len(v.items), page(a))
 	case "u":
-		v.marks = nil
+		if len(v.marks) > 0 {
+			v.marks = nil
+			return
+		}
+		v.scroll(-page(a) / 2)
+	case "d":
+		v.scroll(page(a) / 2)
 	case "p":
 		a.assignProfiles(v.targets(p))
 	case "i":
@@ -953,7 +963,7 @@ func (v *browserView) Key(a *App, k string) {
 	case "a", "e", "E":
 		mode := map[string]state.AddMode{"a": state.AddPlain, "e": state.AddEncrypted, "E": state.AddToVault}[k]
 		v.addSelection(a, v.targets(p), mode)
-	case "d":
+	case "x":
 		ts := v.targets(p)
 		var es []state.Entry
 		for _, e := range a.entries {

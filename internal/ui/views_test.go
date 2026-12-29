@@ -30,9 +30,8 @@ func TestCursorHighlightPreservesMark(t *testing.T) {
 	}
 }
 
-// The cursor is belgi's. Two changes from yurt's old one: a list that
-// shrinks scrolls back so no rows are left empty below it, and the page
-// keys move at least one row in a one-row pane.
+// The cursor is belgi's: a list that shrinks scrolls back so no rows are
+// left empty below it. Its page keys are not yurt's.
 func TestCursorChangesFromBelgi(t *testing.T) {
 	items := make([]term.Line, 10)
 	var c cursor
@@ -41,8 +40,10 @@ func TestCursorChangesFromBelgi(t *testing.T) {
 		t.Fatalf("after the list shrank: %d rows from %d", len(rows), c.Offset)
 	}
 	c = cursor{}
-	if c.move("ctrl-d", len(items), 1); c.Index != 1 {
-		t.Fatalf("ctrl-d in a one-row pane moved to %d", c.Index)
+	for _, k := range []string{"ctrl-d", "ctrl-u", "pgdn", "pgup"} {
+		if c.move(k, len(items), 4) || c.Index != 0 {
+			t.Fatalf("%s moved the cursor", k)
+		}
 	}
 }
 
@@ -395,12 +396,12 @@ func TestWaitingPathsInPreview(t *testing.T) {
 		}
 	}
 	v.Draw(a, 100, 4)
-	v.Key(a, "]")
-	if v.previewOffset == 0 {
+	v.Key(a, "d")
+	if v.off == 0 {
 		t.Fatal("preview did not scroll")
 	}
-	v.Key(a, "[")
-	if v.previewOffset != 0 {
+	v.Key(a, "u")
+	if v.off != 0 {
 		t.Fatal("preview did not return to top")
 	}
 }

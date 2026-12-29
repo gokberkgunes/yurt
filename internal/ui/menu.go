@@ -19,9 +19,8 @@ import (
 // menuView is the main page: the menu on the left, a preview of the
 // selected item on the right.
 type menuView struct {
-	c             cursor
-	previewOffset int
-	previewLimit  int
+	c cursor
+	pane
 }
 
 type menuItem struct {
@@ -161,32 +160,25 @@ func (v *menuView) Draw(a *App, w, h int) []term.Line {
 	left := v.c.rows(fitAll(lines, leftWidth(w)), rows)
 	right := []term.Line{}
 	if it := items[v.c.Index]; it.prev != nil {
-		right = it.prev(a, rows)
+		right = v.pane.rows(it.label, nil, it.prev(a, v.need(rows)), rows)
 	}
-	v.previewLimit = max(0, len(right)-rows)
-	v.previewOffset = min(v.previewOffset, v.previewLimit)
-	return frame(a, w, h, "yurt", left, right[v.previewOffset:])
+	return frame(a, w, h, "yurt", left, right)
 }
 
 func (v *menuView) Hints(a *App) []string {
 	hints := []string{"j/k: move", "l: open", "s: sync", "q: quit"}
-	if v.previewLimit > 0 {
-		hints = append(hints, "[/]: scroll preview")
+	if v.limit > 0 {
+		hints = append(hints, "u/d: scroll")
 	}
 	return hints
 }
 
 func (v *menuView) Key(a *App, k string) {
 	items := v.items(a)
-	if v.c.move(k, len(items), page(a)) {
-		v.previewOffset = 0
+	if v.c.move(k, len(items), page(a)) || v.scrollKey(k, page(a)) {
 		return
 	}
 	switch k {
-	case "[":
-		v.previewOffset = max(0, v.previewOffset-page(a))
-	case "]":
-		v.previewOffset = min(v.previewLimit, v.previewOffset+page(a))
 	case "s":
 		a.sync()
 	case "enter", "l", "right":

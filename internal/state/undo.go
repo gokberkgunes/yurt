@@ -93,6 +93,30 @@ func (s *Store) Undoable(e Entry, do func() error) (*Undo, error) {
 	return u, err
 }
 
+// PairBefore reads both sides as they were before the choice, as plain
+// text: what the choice was about.
+func (s *Store) PairBefore(u *Undo) (local, repo []byte, err error) {
+	if u.local != nil {
+		local = u.local.before.data
+	} else if local, err = s.L.Read(u.Entry.Local); err != nil {
+		return nil, nil, err
+	}
+	if u.repo == nil {
+		repo, err = s.Repo(u.Entry)
+		return local, repo, err
+	}
+	raw := u.repo.before.data
+	if u.Entry.Enc && !u.Entry.Vault {
+		if s.Key == nil {
+			return nil, nil, errLocked
+		}
+		if raw, err = s.Key.Decrypt(raw); err != nil {
+			return nil, nil, err
+		}
+	}
+	return local, s.render(raw), nil
+}
+
 // Undo puts back both sides and the record of the last sync. It writes
 // nothing if a side it would replace was edited meanwhile. After another
 // error it can be tried again.

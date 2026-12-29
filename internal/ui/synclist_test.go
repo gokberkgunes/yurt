@@ -60,7 +60,7 @@ func syncApp(t *testing.T) (a *App, read func(string) string) {
 	}
 }
 
-func TestSyncListKeepsSelectionAndUndoes(t *testing.T) {
+func TestSyncListSelectionAndSecondThoughts(t *testing.T) {
 	a, read := syncApp(t)
 	a.sync()
 	r, ok := a.top().(*syncRun)
@@ -79,72 +79,101 @@ func TestSyncListKeepsSelectionAndUndoes(t *testing.T) {
 	if a.msg != "kept local 2, left 1 missing locally" || r.marked() != 1 {
 		t.Fatalf("msg %q, %d still selected", a.msg, r.marked())
 	}
-	typeKeys(a, "d") // the missing one, still selected
+	typeKeys(a, "x") // the missing one, still selected
 	if read("repo/gone") != "none" {
-		t.Fatal("d left the repo copy")
+		t.Fatal("x left the repo copy")
 	}
-	r.Draw(a, 80, 20)
-	typeKeys(a, "u")
-	if read("repo/gone") != "old\n" || read("gone") != "none" {
-		t.Fatal("undo didn't bring the repo copy back")
+	// Going back to a file and choosing again replaces the first choice.
+	r.goTo(3)
+	typeKeys(a, "r")
+	if read("repo/gone") != "old\n" || read("gone") != "old\n" {
+		t.Fatalf("r after x: %q (%s)", read("gone"), a.msg)
 	}
-	typeKeys(a, "u")
-	if read("repo/a") != "old\n" || read("repo/c") != "old\n" || read("a") != "new a\n" {
-		t.Fatal("the selection was not undone as one change")
+	r.goTo(3)
+	typeKeys(a, "x")
+	if read("repo/gone") != "none" || read("gone") != "none" {
+		t.Fatalf("x after r: %q (%s)", read("gone"), a.msg)
 	}
-	typeKeys(a, "u")
-	if a.msg != "nothing to undo" {
-		t.Fatalf("msg %q", a.msg)
+	r.goTo(0)
+	if got := show(r.Draw(a, 100, 20)); !strings.Contains(got, "new a") || !strings.Contains(got, "- old") {
+		t.Fatalf("a settled file should still show its diff:\n%s", got)
 	}
+	typeKeys(a, "r")
+	if read("repo/a") != "old\n" || read("a") != "old\n" {
+		t.Fatalf("r after l: %q (%s)", read("a"), a.msg)
+	}
+	r.goTo(0)
+	typeKeys(a, "l")
+	if read("repo/a") != "new a\n" || read("a") != "new a\n" {
+		t.Fatalf("l after r: %q (%s)", read("a"), a.msg)
+	}
+	r.goTo(1)
 	a.msg = ""
 	typeKeys(a, " ", "u")
 	if r.marked() != 0 || a.msg != "" {
 		t.Fatalf("u left %d selected, msg %q", r.marked(), a.msg)
 	}
 	typeKeys(a, "esc")
-	if _, ok := a.top().(*menuView); !ok || a.msg != "synced 0" {
+	if _, ok := a.top().(*menuView); !ok || a.msg != "synced 3" {
 		t.Fatalf("after esc: %T %q", a.top(), a.msg)
 	}
 }
 
-func TestSyncDiffUndo(t *testing.T) {
-	a, read := syncApp(t)
-	syncFirst(a)
-	typeKeys(a, "r")
-	if v, ok := a.top().(*diffView); !ok || filepath.Base(v.e.Local) != "b" || read("a") != "old\n" {
-		t.Fatalf("want the diff of b next, got %#v", a.top())
-	}
-	typeKeys(a, "u")
-	if v, ok := a.top().(*diffView); !ok || filepath.Base(v.e.Local) != "a" || read("a") != "new a\n" {
-		t.Fatalf("want a back as it was, got %q", read("a"))
-	}
-	// After a selection is undone from the diff, the list shows.
-	typeKeys(a, "esc", " ", " ", "l", "enter", "u")
-	if r, ok := a.top().(*syncRun); !ok || r.row().item != 0 || read("repo/a") != "old\n" || read("repo/b") != "old\n" {
-		t.Fatalf("after undoing a selection: %#v", a.top())
-	}
-	// The last file's change can be undone too.
-	typeKeys(a, "enter", "l", "l", "l", "d")
-	if _, ok := a.top().(*syncRun); !ok || read("repo/gone") != "none" {
-		t.Fatalf("want the list after the last file, got %#v", a.top())
-	}
-	typeKeys(a, "u")
-	if read("repo/gone") != "old\n" {
-		t.Fatal("the last change was not undone")
-	}
-}
-
-// Undo never overwrites an edit made after the choice.
-func TestSyncUndoKeepsLaterEdit(t *testing.T) {
+// A later choice never overwrites an edit made after the first.
+func TestSyncKeepsLaterEdit(t *testing.T) {
 	a, read := syncApp(t)
 	a.sync()
 	typeKeys(a, "r")
 	if err := os.WriteFile(filepath.Join(a.st.M.Home, "a"), []byte("later\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	typeKeys(a, "u")
-	if read("a") != "later\n" || !a.msgErr || !strings.Contains(a.msg, "changed since") {
+	a.top().(*syncRun).goTo(0)
+	typeKeys(a, "l")
+	if read("a") != "later\n" || read("repo/a") != "old\n" || !a.msgErr || !strings.Contains(a.msg, "edited after") {
 		t.Fatalf("a = %q, msg %q", read("a"), a.msg)
+	}
+}
+
+// The dates stay on top however far a diff is scrolled.
+func TestDatesStayOnTop(t *testing.T) {
+	a, _ := syncApp(t)
+	long := ""
+	for i := range 200 {
+		long += fmt.Sprintf("line %d\n", i)
+	}
+	if err := os.WriteFile(filepath.Join(a.st.M.Home, "a"), []byte(long), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	a.sync()
+	r := a.top().(*syncRun)
+	const w, h = 120, 24
+	draw := func() string { return show(a.top().Draw(a, w, h-1)) }
+	dated := func() {
+		t.Helper()
+		if got := draw(); !strings.Contains(got, "--- repo  20") || !strings.Contains(got, "+++ local 20") {
+			t.Fatalf("no dates in\n%s", got)
+		}
+	}
+	at := r.c.Index
+	dated()
+	r.scroll(3)
+	if dated(); r.off != 3 || r.c.Index != at {
+		t.Fatalf("offset %d, cursor %d", r.off, r.c.Index)
+	}
+	typeKeys(a, "j")
+	if draw(); r.off != 0 {
+		t.Fatalf("the next file starts at %d", r.off)
+	}
+	typeKeys(a, "k", "enter")
+	draw()
+	typeKeys(a, "G")
+	if dated(); !strings.Contains(draw(), "line 199") {
+		t.Fatal("G didn't reach the end")
+	}
+	typeKeys(a, "esc")
+	r.goTo(3)
+	if got := draw(); !strings.Contains(got, "--- repo  20") || !strings.Contains(got, "missing locally") {
+		t.Fatalf("no date for a missing file:\n%s", got)
 	}
 }
 
@@ -209,13 +238,9 @@ func TestSyncFolderRow(t *testing.T) {
 	if read("repo/a") != "new a\n" || read("repo/c") != "new c\n" || a.msg != "kept local 3, left 1 missing locally" {
 		t.Fatalf("msg %q", a.msg)
 	}
-	typeKeys(a, "u")
-	if read("repo/a") != "old\n" || len(r.rows) != 1 || r.row().item != -1 {
-		t.Fatalf("undo: %q, %d rows, at %v", read("repo/a"), len(r.rows), r.row())
-	}
 }
 
-// t hides the list: only diffs show, and the last one can still be undone.
+// t hides the list: only diffs show, and the last choice can still be changed.
 func TestSyncWithoutList(t *testing.T) {
 	a, read := syncApp(t)
 	a.sync()
@@ -223,19 +248,20 @@ func TestSyncWithoutList(t *testing.T) {
 	if v, ok := a.top().(*diffView); !ok || filepath.Base(v.e.Local) != "a" || len(a.views) != 2 {
 		t.Fatalf("t should leave only the diff, got %#v", a.top())
 	}
-	typeKeys(a, "l", "n", "n", "d")
+	typeKeys(a, "l", "n", "n", "x")
 	if _, ok := a.top().(*confirmView); !ok || read("repo/gone") != "none" {
 		t.Fatalf("want the end question, got %#v", a.top())
 	}
-	typeKeys(a, "u")
-	if v, ok := a.top().(*diffView); !ok || filepath.Base(v.e.Local) != "gone" || read("repo/gone") != "old\n" {
-		t.Fatalf("want the last file back, got %#v", a.top())
+	typeKeys(a, "t", "enter", "r")
+	if read("gone") != "old\n" || read("repo/gone") != "old\n" {
+		t.Fatalf("want the last choice changed, got %q (%s)", read("gone"), a.msg)
 	}
-	typeKeys(a, "d", "enter")
+	typeKeys(a, "t", "esc")
 	if _, ok := a.top().(*menuView); !ok || len(a.views) != 1 || a.msg != "synced 2" {
 		t.Fatalf("after the end: %#v %q", a.top(), a.msg)
 	}
-	a.sync() // still hidden
+	a.hideList = true
+	a.sync()
 	if _, ok := a.top().(*diffView); !ok {
 		t.Fatalf("the list came back: %#v", a.top())
 	}

@@ -65,7 +65,7 @@ func TestDiffViewAnySize(t *testing.T) {
 		}
 		for _, w := range []int{1, 3, 6, 20, 80} {
 			for h := 1; h <= 10; h++ {
-				v.scroll = 1000
+				v.p.off = 1000
 				v.Draw(a, w, h) // must not panic
 			}
 		}
