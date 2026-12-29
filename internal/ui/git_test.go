@@ -450,6 +450,7 @@ func TestSyncCommitsAndPushes(t *testing.T) {
 		cfgPath: filepath.Join(t.TempDir(), "yurt.conf"),
 		views:   []View{&menuView{}},
 		runJob:  (*exec.Cmd).Run,
+		host:    "box",
 	}
 	a.conf()
 	pushed := func(msg, subject string) {
@@ -470,15 +471,30 @@ func TestSyncCommitsAndPushes(t *testing.T) {
 		}
 	}
 	a.sync() // the added files match already
-	pushed("nothing to sync, pushed to Git", "sync 2 files")
+	pushed("nothing to sync, pushed to Git", "box: added 2 home files")
 	if err := os.WriteFile(filepath.Join(home, "a"), []byte("edited\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	a.sync()
 	typeKeys(a, "l", "esc")
-	pushed("synced 1, pushed to Git", "sync 1 file")
+	pushed("synced 1, pushed to Git", "box: updated home/a")
 	a.sync()
-	pushed("nothing to sync", "sync 1 file")
+	pushed("nothing to sync", "box: updated home/a")
+}
+
+func TestCommitMessage(t *testing.T) {
+	for want, changes := range map[string][]string{
+		"updated ssh/known_hosts":                  {" M ssh.dot/known_hosts.age"},
+		"updated dconf/user, git/credentials":      {" M config.dot/dconf/user", " M config.dot/git/credentials.age"},
+		"removed 2 userscripts files":              {" D local.dot/bin/userscripts/gnamer", " D local.dot/bin/userscripts/renume"},
+		"added zsh/zshrc, updated home/bashrc":     {" M bashrc.dot", "?? config.dot/zsh/zshrc.dot"},
+		"updated 2 bin files, a/1, b/2 and 1 more": {" M a/1", " M b/2", " M c/3", " M bin/x", "M  bin/y"},
+		"updated 3 c, 2 a files, removed b/1":      {" M c/1", " M c/2", " M c/3", " M a/1", " M a/2", " D b/1"},
+	} {
+		if got := commitMessage(changes); got != want {
+			t.Errorf("commitMessage(%q) = %q, want %q", changes, got, want)
+		}
+	}
 }
 
 func TestFirstMessageSkipsBox(t *testing.T) {

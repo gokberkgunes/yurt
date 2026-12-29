@@ -215,9 +215,10 @@ read the checkout status, resolve the reported error before syncing.
   sync the other files. Finish a merge you began yourself in a shell.
 - **Sending changes.** When you finish a **Sync**, Yurt commits everything
   that changed in the repository, added files too, and pushes it. The commit
-  message is automatic, such as `sync 3 files`. This needs an upstream
-  branch. If the push fails, for example offline, the commit stays and a
-  green **Git Push** entry tries again.
+  message names this computer and what changed, such as `desktop: updated 3
+  FreeTube files, bin/claudelete`. This needs an upstream branch. If the
+  push fails, for example offline, the commit stays and a green **Git
+  Push** entry tries again.
 
 ## Merging changes
 
