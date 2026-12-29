@@ -136,8 +136,9 @@ alone leave tracked files in place.
 ## Using Git
 
 Each computer has its own Yurt repository. **Sync** updates files on this
-computer. **Git Push** sends commits to a remote. A Git pull updates the
-repository, so run **Sync** afterwards to apply the changes locally.
+computer. **Git Push** sends commits to a remote, which finishing a
+**Sync** also does. A Git pull updates the repository, so run **Sync**
+afterwards to apply the changes locally.
 
 ### Publish your first file
 
@@ -206,12 +207,11 @@ read the checkout status, resolve the reported error before syncing.
   for a pull or for Git conflicts to be resolved. Scroll with `[` and `]`.
   Follow the preview's instructions in a shell. You can review unaffected files in the meantime.
   Open **Sync** again after finishing the Git operation.
-- **Sending changes.** Save your edits with **Sync**, then open the green
-  **Git Push** entry once your branch has an upstream and is up to date
-  with incoming changes. Review the entire list, including new files. Enter a
-  commit message and press Enter to stage and commit the listed changes.
-  Press `y` to push. To send existing commits without committing pending
-  edits, press Ctrl-P at the message prompt.
+- **Sending changes.** When you finish a **Sync**, Yurt commits everything
+  that changed in the repository, added files too, and pushes it. The commit
+  message is automatic, such as `sync 3 files`. This needs an upstream
+  branch. If the push fails, for example offline, the commit stays and a
+  green **Git Push** entry tries again.
 
 ## Merging changes
 

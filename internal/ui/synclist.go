@@ -619,6 +619,7 @@ func (r *syncRun) undoLast(a *App) (n int) {
 
 // finish scans again and sums up the review.
 func (r *syncRun) finish(a *App) {
+	a.finishGitFetch()
 	a.rescan()
 	a.refreshGit()
 	n := 0

@@ -348,17 +348,19 @@ func (a *App) reviewSync() {
 	}
 }
 
-// reportSync tells how the sync went, with what Git needs next. That is
-// the usual next step, not an error.
+// reportSync tells how the sync went. Unless Git needs something first, it
+// commits and pushes what changed.
 func (a *App) reportSync(summary string) {
 	if a.gitErr != nil {
 		a.fail(fmt.Errorf("%s, %w", summary, a.gitErr))
 	} else if notice := a.gitStatus.updateNotice(a.repoShort()); notice != "" {
 		a.say("%s. %s", summary, notice)
-	} else if notice := a.gitStatus.pushNotice(); notice != "" {
-		a.say("%s, %s", summary, notice)
-	} else {
+	} else if !a.gitStatus.needsPush() || a.gitFetch != nil {
 		a.say("%s", summary)
+	} else if err := a.gitPush(); err != nil {
+		a.fail(fmt.Errorf("%s, not pushed: %w", summary, err))
+	} else {
+		a.say("%s, pushed to Git", summary)
 	}
 }
 

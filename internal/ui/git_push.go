@@ -3,112 +3,50 @@ package ui
 import (
 	"context"
 	"errors"
-	"fmt"
-	"slices"
-	"strings"
+	"os/exec"
 )
 
-func (a *App) openGitPush() {
-	if !a.gitPushReady(gitStatus{}) {
-		return
-	}
-	state := a.gitStatus
-	if len(state.changes) == 0 {
-		a.confirmGitPush()
-		return
-	}
-	view := &inputView{label: "Commit message", details: state.changes, blankHint: "enter a commit message"}
-	view.done = func(message string) {
-		if !a.gitPushReady(state) {
-			return
-		}
-		if !slices.Equal(a.gitStatus.changes, state.changes) {
-			a.fail(errors.New("Git files changed. Review them again."))
-			return
-		}
-		args := []string{"add", "--all", "--"}
-		for _, change := range state.changes {
-			args = append(args, change[3:]) // path after the porcelain status columns
-		}
-		if _, err := gitCheckout(a.st.M.Repo).run(context.Background(), args...); err != nil {
-			a.fail(err)
-			return
-		}
-		if a.runGitInTerminal("commit", "-m", message) {
-			a.say("committed Git changes")
-			a.confirmGitPush()
-		}
-	}
-	if state.ahead {
-		view.alternate = a.confirmGitPush
-	}
-	a.push(view)
-}
-
-func (a *App) confirmGitPush() {
-	if !a.gitPushReady(gitStatus{}) || !a.gitStatus.ahead {
-		return
-	}
-	state := a.gitStatus
-	repo, ctx := gitCheckout(a.st.M.Repo), context.Background()
-	remote, ref, err := repo.upstream(ctx)
-	if err != nil {
-		a.fail(err)
-		return
-	}
-	if ref == "" {
-		a.fail(errors.New("Git branch has no upstream"))
-		return
-	}
-	destination := remote + "/" + strings.TrimPrefix(ref, "refs/heads/")
-	a.confirmYes([]string{fmt.Sprintf("Push commits to %s? [y/n]", destination)}, func() {
-		if !a.gitPushReady(state) {
-			return
-		}
-		currentRemote, currentRef, err := repo.upstream(ctx)
-		if err != nil {
-			a.fail(err)
-			return
-		}
-		if currentRemote != remote || currentRef != ref {
-			a.fail(errors.New("Git push destination changed. Review it again."))
-			return
-		}
-		if a.runGitInTerminal("push", "--porcelain", "--no-follow-tags", "--recurse-submodules=no", "--", remote, state.head+":"+ref) {
-			a.rescan()
-			a.say("pushed to %s", destination)
-		}
-	})
-}
-
-func (a *App) gitPushReady(previous gitStatus) bool {
-	a.refreshGit()
-	if a.gitErr != nil {
-		a.fail(a.gitErr)
-		return false
+// gitPush commits every change in the repository and pushes. Git gets the
+// terminal, as it may ask for a password.
+func (a *App) gitPush() error {
+	if a.refreshGit(); a.gitErr != nil {
+		return a.gitErr
 	}
 	if notice := a.gitStatus.updateNotice(a.repoShort()); notice != "" {
-		a.fail(errors.New(notice))
-		return false
+		return errors.New(notice)
 	}
-	current := a.gitStatus
-	if !current.needsPush() {
-		a.say("nothing to push")
-		return false
+	if err := a.gitCommit(); err != nil {
+		return err
 	}
-	if previous.head != "" && (current.head != previous.head || current.branch != previous.branch || current.upstream != previous.upstream) {
-		a.fail(errors.New("Git checkout changed. Review it again."))
-		return false
+	repo, ctx := gitCheckout(a.st.M.Repo), context.Background()
+	remote, branch, err := repo.upstream(ctx)
+	if err != nil {
+		return err
 	}
-	return true
+	_, err = repo.runWith(ctx, a.runInTerminal, "push", "--no-follow-tags", "--recurse-submodules=no", "--", remote, "HEAD:"+branch)
+	a.refreshGit()
+	return err
 }
 
-func (a *App) runGitInTerminal(args ...string) bool {
-	// A job of its own, so ctrl-c reaches git alone.
-	_, err := gitCheckout(a.st.M.Repo).runWith(context.Background(), a.t.Run, args...)
-	a.refreshGit()
-	if err != nil {
-		a.fail(err)
+// gitCommit commits every change in the repository, if there are any.
+func (a *App) gitCommit() error {
+	files := a.gitStatus.changes
+	if len(files) == 0 {
+		return nil
 	}
-	return err == nil
+	repo, ctx := gitCheckout(a.st.M.Repo), context.Background()
+	if _, err := repo.run(ctx, "add", "--all"); err != nil {
+		return err
+	}
+	_, err := repo.runWith(ctx, a.runInTerminal, "commit", "-m", "sync "+plural(len(files), "file"))
+	a.refreshGit()
+	return err
+}
+
+// runInTerminal hands the terminal to cmd, as a job of its own.
+func (a *App) runInTerminal(cmd *exec.Cmd) error {
+	if a.runJob != nil {
+		return a.runJob(cmd)
+	}
+	return a.t.Run(cmd)
 }

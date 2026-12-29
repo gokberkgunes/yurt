@@ -73,6 +73,10 @@ func TestGitSyncSkipsOnlyPendingPaths(t *testing.T) {
 	}
 	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
 	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+	for _, k := range []string{"GIT_AUTHOR", "GIT_COMMITTER"} {
+		t.Setenv(k+"_NAME", "Test")
+		t.Setenv(k+"_EMAIL", "test@example.invalid")
+	}
 	git := func(dir string, args ...string) {
 		t.Helper()
 		cmd := exec.Command("git", append([]string{"-C", dir, "-c", "user.name=Test", "-c", "user.email=test@example.invalid"}, args...)...)
@@ -105,6 +109,7 @@ func TestGitSyncSkipsOnlyPendingPaths(t *testing.T) {
 		st:      &state.Store{M: paths.Mapper{Home: home, Repo: repo}, L: &fsx.Local{}},
 		cfgPath: filepath.Join(t.TempDir(), "yurt.conf"),
 		views:   []View{&menuView{}},
+		runJob:  (*exec.Cmd).Run,
 	}
 	if item := a.top().(*menuView).items(a)[0]; item.label != "Sync" {
 		t.Fatalf("initial top menu item = %q", item.label)
@@ -153,24 +158,13 @@ func TestGitSyncSkipsOnlyPendingPaths(t *testing.T) {
 	if item := a.top().(*menuView).items(a)[1]; item.label != "Git Push" || item.style != &sGreen {
 		t.Fatalf("dirty checkout menu item = %q, style = %v", item.label, item.style)
 	}
-	a.top().(*menuView).items(a)[1].do(a)
-	if view, ok := a.top().(*inputView); !ok || !slices.Equal(view.details, []string{" M " + independent}) {
-		t.Fatalf("want Git Push review containing %q, got %#v", independent, a.top())
-	}
-	a.pop()
 	v, ok = syncFirst(a)
 	if !ok || v.e.Rel != pending {
 		t.Fatalf("want %q queued after checkout sync, got %#v", pending, a.top())
 	}
 	typeKeys(a, "r", "esc")
-	if label := a.syncItem().label; label != "Sync" || len(a.pushItems()) != 1 || a.msgErr || a.msg != "synced 1, commit and push Git changes" {
-		t.Fatalf("want a push warning after review, got %q and %q", label, a.msg)
-	}
-
-	git(repo, "commit", "-am", "local changes")
-	a.refreshGit()
-	if label := a.syncItem().label; label != "Sync" || len(a.pushItems()) != 1 || a.gitStatus.pushNotice() != "push Git commits" {
-		t.Fatalf("want a push reminder for committed changes, got %q and %q", label, a.gitStatus.pushNotice())
+	if !a.msgErr || !strings.Contains(a.msg, "synced 1, not pushed: git push: ") || len(a.pushItems()) != 1 || a.gitStatus.pushNotice() != "push Git commits" {
+		t.Fatalf("want the failed push reported and Git Push offered, got %q", a.msg)
 	}
 	git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
 	a.refreshGit()
@@ -240,6 +234,67 @@ func TestGitDiagnosticSurvivesWrapping(t *testing.T) {
 	if _, err := gitCheckout(dir).runWith(context.Background(), direct, "commit"); err == nil || len(err.Error()) > 8<<10 {
 		t.Errorf("a megabyte of stderr gave an error of %d bytes", len(err.Error()))
 	}
+}
+
+// Finishing a sync commits what changed, new files too, and pushes it.
+func TestSyncCommitsAndPushes(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git is unavailable")
+	}
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+	for _, k := range []string{"GIT_AUTHOR", "GIT_COMMITTER"} {
+		t.Setenv(k+"_NAME", "Test")
+		t.Setenv(k+"_EMAIL", "test@example.invalid")
+	}
+	remote, home, repo := t.TempDir(), t.TempDir(), filepath.Join(t.TempDir(), "yurt")
+	git := func(dir string, args ...string) string {
+		t.Helper()
+		out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	git(remote, "init", "--bare", "-b", "main")
+	git(remote, "clone", remote, repo)
+	git(repo, "commit", "--allow-empty", "-m", "first")
+	git(repo, "push", "-u", "origin", "HEAD")
+	a := &App{
+		t:       &term.Term{},
+		st:      &state.Store{M: paths.Mapper{Home: home, Repo: repo}, L: &fsx.Local{}},
+		cfgPath: filepath.Join(t.TempDir(), "yurt.conf"),
+		views:   []View{&menuView{}},
+		runJob:  (*exec.Cmd).Run,
+	}
+	a.conf()
+	pushed := func(msg, subject string) {
+		t.Helper()
+		if a.msgErr || a.msg != msg || a.gitStatus.needsPush() {
+			t.Fatalf("message %q, status %+v", a.msg, a.gitStatus)
+		}
+		if got := git(remote, "log", "-1", "--format=%s", "main"); got != subject {
+			t.Fatalf("the remote's last commit is %q, want %q", got, subject)
+		}
+	}
+	for _, name := range []string{"a", "b"} {
+		if err := os.WriteFile(filepath.Join(home, name), []byte("new\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := a.st.Add(filepath.Join(home, name), false, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	a.sync() // the added files match already
+	pushed("nothing to sync, pushed to Git", "sync 2 files")
+	if err := os.WriteFile(filepath.Join(home, "a"), []byte("edited\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	a.sync()
+	typeKeys(a, "l", "esc")
+	pushed("synced 1, pushed to Git", "sync 1 file")
+	a.sync()
+	pushed("nothing to sync", "sync 1 file")
 }
 
 func TestFirstMessageSkipsBox(t *testing.T) {

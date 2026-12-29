@@ -219,14 +219,7 @@ func (v *inputView) Hints(a *App) []string {
 	if v.skip != nil {
 		return []string{"enter: ok", "esc: skip locked files"}
 	}
-	hints := []string{"enter: ok", "esc: cancel"}
-	if len(v.details) > 0 {
-		hints = append(hints, "pgup/pgdn: files")
-	}
-	if v.alternate != nil {
-		hints = append(hints, "ctrl-p: push existing commits")
-	}
-	return hints
+	return []string{"enter: ok", "esc: cancel"}
 }
 
 func (v *homeView) Draw(a *App, w, h int) []term.Line {
@@ -1019,11 +1012,7 @@ type inputView struct {
 	ed        widget.Editor
 	refused   string // why enter is refused until ctrl-u, "" if it isn't
 	cursorCol int    // where Draw put the text cursor, -1 for nowhere
-	details   []string
-	offset    int
-	blankHint string // trim input and keep the prompt open on blank submission
 	done      func(string)
-	alternate func()
 	skip      func() // esc runs it; nil only closes the prompt
 }
 
@@ -1039,10 +1028,7 @@ func (v *inputView) Draw(a *App, w, h int) []term.Line {
 	if room > 0 && h >= 3 && w >= 6 { // frame draws nothing smaller
 		v.cursorCol = 1 + width(label) + col
 	}
-	body := []term.Line{append(label, field...)}
-	rows := paneRows(h) - 1
-	v.offset = min(v.offset, max(0, len(v.details)-rows))
-	return frame(a, w, h, "yurt", append(body, textLines(v.details[v.offset:min(len(v.details), v.offset+rows)])...), nil)
+	return frame(a, w, h, "yurt", []term.Line{append(label, field...)}, nil)
 }
 
 // TextCursor is where the terminal's cursor goes: on the first row
@@ -1085,28 +1071,13 @@ func (v *inputView) Key(a *App, k string) {
 	case k == "enter" && v.refused != "":
 		a.fail(errors.New(v.refused + ". ctrl-u clears the line"))
 	case k == "enter":
-		text := v.ed.Text()
-		if v.blankHint != "" {
-			text = strings.TrimSpace(text)
-			if text == "" {
-				a.say("%s", v.blankHint)
-				return
-			}
-		}
 		a.pop()
-		v.done(text)
+		v.done(v.ed.Text())
 	case k == "esc":
 		a.pop()
 		if v.skip != nil {
 			v.skip()
 		}
-	case k == "pgup" && len(v.details) > 0:
-		v.offset = max(0, v.offset-max(1, page(a)-1))
-	case k == "pgdn" && len(v.details) > 0:
-		v.offset = min(len(v.details), v.offset+max(1, page(a)-1))
-	case k == "ctrl-p" && v.alternate != nil:
-		a.pop()
-		v.alternate()
 	case k == "ctrl-u":
 		v.refused = ""
 		v.ed.Key(k)

@@ -72,7 +72,8 @@ type App struct {
 	gitFetch    <-chan error
 	gitFetchErr error
 	gitErr      error
-	hideList    bool // sync shows only diffs; t toggles it
+	runJob      func(*exec.Cmd) error // stands in for the terminal in tests
+	hideList    bool                  // sync shows only diffs; t toggles it
 }
 
 func repoDir(home string) string {

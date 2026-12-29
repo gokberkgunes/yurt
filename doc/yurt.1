@@ -375,9 +375,9 @@ Git status check stops Sync until you fix the error.
 After pulling, use
 .B Sync
 to apply the incoming changes.
-After saving local edits with
-.BR Sync ,
-commit and push to share them.
+Finishing a
+.B Sync
+also commits and pushes your changes.
 .SS First computer
 These commands assume a fresh repository, a configured Git identity
 and an absolute or unset
@@ -442,22 +442,16 @@ Resolve any Git conflicts and run
 .B Sync
 again.
 .SS Sending changes
-When the branch has an upstream and no incoming changes or conflicts,
+When you finish a
+.BR Sync ,
+Yurt commits everything that changed in the repository, added files too,
+and pushes it.
+The commit message is automatic, such as
+.IR "sync 3 files" .
+This needs an upstream branch and no incoming changes or conflicts.
+If the push fails, the commit stays and a green
 .B Git Push
-appears in green if there are changes to commit or commits to send.
-Check the entire list using
-.B PageUp
-and
-.BR PageDown .
-Pressing
-.B Enter
-with a commit message stages the listed changes and commits them.
-Press
-.B y
-at the push prompt to send the commits.
-If you already have commits to send,
-.B Ctrl\-P
-at the message prompt skips the new commit and asks about pushing.
+entry in the menu tries again.
 .SH ENCRYPTION
 Your local files remain readable as usual.
 In
@@ -749,7 +743,7 @@ Jump to your home directory in user mode.
 .TP
 .B R
 Switch between user and system mode.
-.SS Passphrases and commit messages
+.SS Passphrases
 Use the left and right arrows to move.
 .B Home
 or

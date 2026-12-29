@@ -43,7 +43,13 @@ func (a *App) pushItems() []menuItem {
 	if a.gitStatus.needsUpdate() || !a.gitStatus.needsPush() {
 		return nil
 	}
-	return []menuItem{{label: "Git Push", style: &sGreen, do: (*App).openGitPush, prev: func(a *App, rows int) []term.Line {
+	return []menuItem{{label: "Git Push", style: &sGreen, do: func(a *App) {
+		if err := a.gitPush(); err != nil {
+			a.fail(err)
+			return
+		}
+		a.say("pushed to Git")
+	}, prev: func(a *App, rows int) []term.Line {
 		return append([]term.Line{term.Text(" "+a.gitStatus.pushNotice(), sGreen)}, textLines(a.gitStatus.changes)...)
 	}}}
 }
