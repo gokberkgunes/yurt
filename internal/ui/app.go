@@ -119,6 +119,9 @@ func Run() error {
 		return err
 	}
 	defer a.t.Close()
+	// Ask the terminal not to send the wheel as arrow keys, until yurt ends.
+	fmt.Print("\x1b[?1007s\x1b[?1007l")
+	defer fmt.Print("\x1b[?1007r")
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	a.startGitFetch(ctx, a.t.Wake)
