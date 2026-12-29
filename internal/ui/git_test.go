@@ -140,7 +140,10 @@ func TestGitSyncSkipsOnlyPendingPaths(t *testing.T) {
 
 	// Sync only reads Git state. The remote can disappear after startup.
 	git(repo, "remote", "set-url", "origin", filepath.Join(upstream, "missing"))
-	v, ok := syncFirst(a)
+	a.gitStatus, a.gitErr = gitCheckout(repo).status()
+	a.reviewSync() // as when the pull is put off
+	a.top().Key(a, "enter")
+	v, ok := a.top().(*diffView)
 	if !ok || v.e.Rel != independent || len(v.sync.items) != 1 {
 		t.Fatalf("want only %q queued, got %#v", independent, a.top())
 	}
@@ -149,7 +152,7 @@ func TestGitSyncSkipsOnlyPendingPaths(t *testing.T) {
 	if err != nil || string(data) != "independent local edit\n" {
 		t.Fatalf("independent checkout file = %q, error = %v", data, err)
 	}
-	if label := a.syncItem().label; label != "Git & Sync" || a.msgErr || !strings.Contains(a.msg, "1 file waits for Git. upstream has 1 new commit. pull with: git -C ") {
+	if label := a.syncItem().label; label != "Git & Sync" || a.msgErr || !strings.Contains(a.msg, "1 file waits for Git. upstream has 1 new commit. sync pulls first") {
 		t.Fatalf("incoming changes should still take priority after review, got %q and %q", label, a.msg)
 	}
 
@@ -233,6 +236,144 @@ func TestGitDiagnosticSurvivesWrapping(t *testing.T) {
 	write("i=0; while [ $i -lt 20000 ]; do printf %050d 0 >&2; i=$((i+1)); done; exit 1\n")
 	if _, err := gitCheckout(dir).runWith(context.Background(), direct, "commit"); err == nil || len(err.Error()) > 8<<10 {
 		t.Errorf("a megabyte of stderr gave an error of %d bytes", len(err.Error()))
+	}
+}
+
+// Sync pulls by itself: a fast-forward at once, over uncommitted changes
+// after a commit, and over clashing commits after asking for a side.
+func TestSyncPulls(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git is unavailable")
+	}
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+	t.Setenv("GIT_COMMITTER_DATE", "2020-01-02T03:04:05Z")
+	for _, k := range []string{"GIT_AUTHOR", "GIT_COMMITTER"} {
+		t.Setenv(k+"_NAME", "Test")
+		t.Setenv(k+"_EMAIL", "test@example.invalid")
+	}
+	for _, c := range []struct {
+		name         string
+		dirty        string // uncommitted text of file in the checkout
+		commit       bool   // commit it before the sync
+		gone         bool   // upstream deletes file instead
+		keys         []string
+		want         string // file in the checkout afterwards
+		pulled, asks bool
+	}{
+		{name: "fast-forward", want: "upstream\n", pulled: true},
+		{name: "uncommitted, upstream wins", dirty: "mine\n", keys: []string{"c", "t"}, want: "upstream\n", pulled: true},
+		{name: "uncommitted, put off", dirty: "mine\n", keys: []string{"s"}, want: "mine\n"},
+		{name: "clash, upstream wins", dirty: "mine\n", commit: true, keys: []string{"t"}, want: "upstream\n", pulled: true},
+		{name: "clash, ours wins", dirty: "mine\n", commit: true, keys: []string{"o"}, want: "mine\n", pulled: true},
+		{name: "clash, put off", dirty: "mine\n", commit: true, keys: []string{"n"}, want: "mine\n"},
+		{name: "deleted upstream", dirty: "mine\n", commit: true, gone: true, keys: []string{"t"}, want: "mine\n", asks: true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			git := func(dir string, args ...string) string {
+				t.Helper()
+				out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).CombinedOutput()
+				if err != nil {
+					t.Fatalf("git %v: %v\n%s", args, err, out)
+				}
+				return string(out)
+			}
+			write := func(dir, data string) {
+				t.Helper()
+				if err := os.WriteFile(filepath.Join(dir, "file"), []byte(data), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			upstream, home, repo := t.TempDir(), t.TempDir(), filepath.Join(t.TempDir(), "yurt")
+			git(upstream, "init", "-b", "main")
+			write(upstream, "original\n")
+			git(upstream, "add", ".")
+			git(upstream, "commit", "-m", "original")
+			git(upstream, "clone", upstream, repo)
+			if c.gone {
+				git(upstream, "rm", "file")
+			} else {
+				write(upstream, "upstream\n")
+			}
+			git(upstream, "commit", "-am", "upstream")
+			git(repo, "fetch")
+			if c.dirty != "" {
+				write(repo, c.dirty)
+			}
+			if c.commit {
+				git(repo, "commit", "-am", "mine")
+			}
+			write(home, "original\n")
+
+			a := &App{
+				t:       &term.Term{},
+				st:      &state.Store{M: paths.Mapper{Home: home, Repo: repo}, L: &fsx.Local{}},
+				cfgPath: filepath.Join(t.TempDir(), "yurt.conf"),
+				views:   []View{&menuView{}},
+				runJob:  (*exec.Cmd).Run,
+			}
+			a.sync()
+			typeKeys(a, c.keys...)
+
+			if data, err := os.ReadFile(filepath.Join(repo, "file")); err != nil || string(data) != c.want {
+				t.Errorf("checkout has %q, want %q (%v, %q)", data, c.want, err, a.msg)
+			}
+			if data, _ := os.ReadFile(filepath.Join(home, "file")); string(data) != "original\n" {
+				t.Errorf("the pull changed the local file: %q", data)
+			}
+			if a.refreshGit(); a.gitErr != nil || a.gitStatus.merging || (a.gitStatus.behind == 0) != c.pulled {
+				t.Errorf("status after sync: %+v, %v", a.gitStatus, a.gitErr)
+			}
+			if _, err := os.Stat(filepath.Join(repo, ".git", "MERGE_HEAD")); err == nil {
+				t.Error("a merge was left unfinished")
+			}
+			if _, asks := a.top().(*confirmView); asks != c.asks {
+				t.Errorf("on top: %#v", a.top())
+			}
+			if r, reviews := a.top().(*syncRun); c.pulled && !reviews {
+				t.Errorf("no review after the pull: %#v (%s)", a.top(), a.msg)
+			} else if c.pulled && r.items[0].e.Status != state.LocalNewer {
+				t.Errorf("a file committed in 2020 is labeled newer than one from today")
+			}
+		})
+	}
+}
+
+// A merge resolved but not yet committed is the user's: sync must not undo it.
+func TestSyncKeepsUnfinishedMerge(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git is unavailable")
+	}
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+	git := func(dir string, args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", dir, "-c", "user.name=Test", "-c", "user.email=test@example.invalid"}, args...)...)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	upstream, repo := t.TempDir(), filepath.Join(t.TempDir(), "yurt")
+	git(upstream, "init", "-b", "main")
+	git(upstream, "commit", "--allow-empty", "-m", "original")
+	git(upstream, "clone", upstream, repo)
+	git(upstream, "commit", "--allow-empty", "-m", "upstream")
+	git(repo, "commit", "--allow-empty", "-m", "mine")
+	git(repo, "fetch")
+	git(repo, "merge", "--no-commit", "@{upstream}")
+	a := &App{
+		t:       &term.Term{},
+		st:      &state.Store{M: paths.Mapper{Home: t.TempDir(), Repo: repo}, L: &fsx.Local{}},
+		cfgPath: filepath.Join(t.TempDir(), "yurt.conf"),
+		views:   []View{&menuView{}},
+		runJob:  (*exec.Cmd).Run,
+	}
+	a.sync()
+	if v, ok := a.top().(*confirmView); !ok || !strings.Contains(strings.Join(v.lines, " "), "merge is unfinished") {
+		t.Errorf("on top: %#v (%s)", a.top(), a.msg)
+	}
+	if _, err := os.Stat(filepath.Join(repo, ".git", "MERGE_HEAD")); err != nil {
+		t.Errorf("the merge was undone: %v", err)
 	}
 }
 

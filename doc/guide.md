@@ -139,9 +139,8 @@ alone leave tracked files in place.
 ## Using Git
 
 Each computer has its own Yurt repository. **Sync** updates files on this
-computer. **Git Push** sends commits to a remote, which finishing a
-**Sync** also does. A Git pull updates the repository, so run **Sync**
-afterwards to apply the changes locally.
+computer, after pulling any commits the remote has. **Git Push** sends
+commits to a remote, which finishing a **Sync** also does.
 
 ### Publish your first file
 
@@ -206,10 +205,14 @@ Yurt fetches once at startup when the branch has an upstream. If the
 fetch fails, Yurt uses the last upstream state it saw. If Git cannot
 read the checkout status, resolve the reported error before syncing.
 
-- **Receiving changes.** A red **Git & Sync** entry lists files waiting
-  for a pull or for Git conflicts to be resolved. Scroll with `d` and `u`.
-  Follow the preview's instructions in a shell. You can review unaffected files in the meantime.
-  Open **Sync** again after finishing the Git operation.
+- **Receiving changes.** A red **Git & Sync** entry lists the files upstream
+  changed. Scroll with `d` and `u`. Open it to pull the commits and review
+  the files. If uncommitted repository changes are in the way, Yurt asks
+  whether to commit them first (`c`) or skip the pull (`s`). If both computers committed changes that
+  clash, Yurt shows the dates of both. Press `o` to keep ours, from this
+  computer, or `t` for theirs, from upstream. Both versions stay in the Git history. If Yurt cannot
+  pull, it leaves the repository as it was, tells you why and offers to
+  sync the other files. Finish a merge you began yourself in a shell.
 - **Sending changes.** When you finish a **Sync**, Yurt commits everything
   that changed in the repository, added files too, and pushes it. The commit
   message is automatic, such as `sync 3 files`. This needs an upstream

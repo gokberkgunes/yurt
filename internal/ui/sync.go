@@ -296,7 +296,9 @@ func (v *diffView) Key(a *App, k string) {
 
 // ---- sync ----
 
+// sync pulls the commits upstream has, then reviews the files.
 func (a *App) sync() {
+	a.pulled = 0
 	a.finishGitFetch()
 	if a.gitFetch != nil {
 		// Offline the fetch can hang. Sync against the checkout as it is.
@@ -304,6 +306,15 @@ func (a *App) sync() {
 	} else {
 		a.refreshGit()
 	}
+	if a.gitErr == nil && a.gitStatus.behind > 0 && !a.gitStatus.merging {
+		a.pullSync()
+		return
+	}
+	a.syncCheckout()
+}
+
+// syncCheckout reviews the files against the checkout as it is now.
+func (a *App) syncCheckout() {
 	if a.gitErr != nil {
 		a.fail(a.gitErr)
 		return
@@ -346,6 +357,9 @@ func (a *App) reviewSync() {
 // reportSync tells how the sync went. Unless Git needs something first, it
 // commits and pushes what changed.
 func (a *App) reportSync(summary string) {
+	if a.pulled > 0 {
+		summary = fmt.Sprintf("pulled %s, %s", plural(a.pulled, "commit"), summary)
+	}
 	if a.gitErr != nil {
 		a.fail(fmt.Errorf("%s, %w", summary, a.gitErr))
 	} else if notice := a.gitStatus.updateNotice(a.repoShort()); notice != "" {

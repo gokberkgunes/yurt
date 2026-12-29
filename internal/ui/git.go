@@ -29,13 +29,13 @@ func (s gitStatus) needsUpdate() bool { return s.behind > 0 || len(s.conflicts) 
 
 func (s gitStatus) needsPush() bool { return s.ahead || len(s.changes) > 0 }
 
-// updateNotice says what to do in Git, with the command to run.
+// updateNotice says what Git holds back, and what comes next.
 func (s gitStatus) updateNotice(repo string) string {
 	if s.merging {
 		return fmt.Sprintf("a Git merge is unfinished. finish it in %s, then sync", shellPath(repo))
 	}
 	if s.behind > 0 {
-		return fmt.Sprintf("upstream has %s. pull with: git -C %s pull", plural(s.behind, "new commit"), shellPath(repo))
+		return fmt.Sprintf("upstream has %s. sync pulls first", plural(s.behind, "new commit"))
 	}
 	return ""
 }

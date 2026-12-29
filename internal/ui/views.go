@@ -985,8 +985,10 @@ func (v *browserView) Key(a *App, k string) {
 // ---- confirm and input ----
 
 type confirmView struct {
-	lines []string
-	keys  map[string]func()
+	lines   []string
+	details []string // a long list under the question
+	p       pane
+	keys    map[string]func()
 }
 
 func (a *App) confirmYes(lines []string, yes func()) {
@@ -1002,7 +1004,7 @@ func (v *confirmView) Draw(a *App, w, h int) []term.Line {
 		}
 		body = append(body, term.Text(" "+l, st))
 	}
-	return frame(a, w, h, "yurt", body, nil)
+	return frame(a, w, h, "yurt", v.p.rows("", body, textLines(v.details), paneRows(h)), nil)
 }
 
 func (v *confirmView) Key(a *App, k string) {
@@ -1013,7 +1015,9 @@ func (v *confirmView) Key(a *App, k string) {
 	}
 	if k == "n" || k == "h" || k == "esc" {
 		a.pop()
+		return
 	}
+	v.p.scrollKey(k, page(a)-len(v.lines))
 }
 
 type inputView struct {

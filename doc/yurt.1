@@ -428,16 +428,26 @@ When commits are waiting or Git has unresolved conflicts,
 .B Sync
 turns red and reads
 .BR "Git & Sync" .
-The preview lists affected files and the next step.
-Yurt skips those files and lets you review the rest.
+The preview lists the affected files.
 .PP
-For incoming commits, run the suggested pull command in a shell.
+Open it to pull the waiting commits and review the files.
+If uncommitted repository changes are in the way, Yurt asks first.
+.B c
+commits them and pulls.
+.B s
+skips the pull and syncs the other files.
 .PP
-.nf
-    git \-C "${XDG_DATA_HOME:\-$HOME/.local/share}/yurt" pull
-.fi
+If both computers committed changes that clash, Yurt shows the dates.
+Press
+.B o
+to keep ours, from this computer, or
+.B t
+for theirs, from upstream.
+Both versions stay in the Git history.
 .PP
-Resolve any Git conflicts and run
+If Yurt cannot pull, it leaves the repository as it was, shows the reason
+and offers to sync the other files.
+Finish a merge you began yourself in a shell, then run
 .B Sync
 again.
 .SS Sending changes

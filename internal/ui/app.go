@@ -72,6 +72,7 @@ type App struct {
 	gitFetch    <-chan error
 	gitFetchErr error
 	gitErr      error
+	pulled      int                   // commits the current sync pulled
 	runJob      func(*exec.Cmd) error // stands in for the terminal in tests
 	hideList    bool                  // sync shows only diffs; t toggles it
 }

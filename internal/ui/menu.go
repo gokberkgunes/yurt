@@ -123,8 +123,12 @@ func syncPreview(a *App, rows int) []term.Line {
 	if notice := a.gitStatus.updateNotice(a.repoShort()); notice != "" {
 		out = append(out, term.Text(" "+notice, sRed))
 	}
+	label := "to pull"
+	if a.gitStatus.merging {
+		label = "waiting for Git"
+	}
 	for _, path := range a.gitStatus.conflicts {
-		out = append(out, term.Text(fmt.Sprintf(" waiting for Git  %q", path), sDim))
+		out = append(out, term.Text(fmt.Sprintf(" %s  %q", label, path), sDim))
 	}
 	if notice := a.gitStatus.pushNotice(); notice != "" {
 		out = append(out, term.Text(" "+notice, sGreen))
