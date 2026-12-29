@@ -11,6 +11,7 @@ import (
 
 	"github.com/gokberkgunes/belgi/term"
 
+	"yurt/internal/crypt"
 	"yurt/internal/diff"
 	"yurt/internal/merge"
 	"yurt/internal/state"
@@ -321,37 +322,30 @@ func (a *App) reviewSync() {
 		return
 	}
 	var items []syncItem
-	var locked []string
+	locked := 0
 	for _, e := range a.entries {
 		if !e.Vault && a.gitStatus.conflicts.blocks(e.Rel) {
 			continue
 		}
 		switch e.Status {
 		case state.Locked:
-			locked = append(locked, a.st.M.Short(e.Local))
+			locked++
 		case state.LocalNewer, state.RepoNewer, state.Differ, state.Missing,
 			state.LocalChanged, state.RepoChanged, state.Merged, state.Conflict:
 			items = append(items, syncItem{e: e})
 		}
 	}
-	run := &syncRun{profiles: a.st.Profiles, items: items, locked: len(locked)}
-	if len(locked) == 0 {
-		run.start(a)
-		return
-	}
-	// Ask once. Saying no syncs the plain files and leaves the locked ones.
-	unlock := func() {
-		if _, err := os.Stat(a.keyPath); errors.Is(err, os.ErrNotExist) {
-			a.fail(fmt.Errorf("restore the original key to %s before unlocking", a.keyPath))
-			return
-		}
-		a.unlock(a.reviewSync)
-	}
+	run := &syncRun{profiles: a.st.Profiles, items: items, locked: locked}
 	skip := func() { run.start(a) }
-	a.push(&confirmView{
-		lines: []string{"Locked: " + strings.Join(locked, ", "), "Unlock? [Y/n]"},
-		keys:  map[string]func(){"y": unlock, "enter": unlock, "n": skip, "esc": skip},
-	})
+	switch {
+	case locked == 0 || a.st.Key != nil:
+		skip()
+	case !crypt.Exists(a.keyPath):
+		skip()
+		a.fail(fmt.Errorf("locked files skipped. restore the original key to %s", a.keyPath))
+	default: // leaving the prompt syncs the plain files
+		a.unlockOr(a.reviewSync, skip)
+	}
 }
 
 // reportSync tells how the sync went, with what Git needs next. That is

@@ -216,6 +216,9 @@ func (v *browserView) refresh(a *App) {
 }
 
 func (v *inputView) Hints(a *App) []string {
+	if v.skip != nil {
+		return []string{"enter: ok", "esc: skip locked files"}
+	}
 	hints := []string{"enter: ok", "esc: cancel"}
 	if len(v.details) > 0 {
 		hints = append(hints, "pgup/pgdn: files")
@@ -1021,6 +1024,7 @@ type inputView struct {
 	blankHint string // trim input and keep the prompt open on blank submission
 	done      func(string)
 	alternate func()
+	skip      func() // esc runs it; nil only closes the prompt
 }
 
 func (v *inputView) Draw(a *App, w, h int) []term.Line {
@@ -1093,6 +1097,9 @@ func (v *inputView) Key(a *App, k string) {
 		v.done(text)
 	case k == "esc":
 		a.pop()
+		if v.skip != nil {
+			v.skip()
+		}
 	case k == "pgup" && len(v.details) > 0:
 		v.offset = max(0, v.offset-max(1, page(a)-1))
 	case k == "pgdn" && len(v.details) > 0:

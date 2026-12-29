@@ -376,7 +376,10 @@ func (a *App) enterSystem() {
 }
 
 // unlock loads the age key, or offers to make one, then runs then.
-func (a *App) unlock(then func()) {
+func (a *App) unlock(then func()) { a.unlockOr(then, nil) }
+
+// unlockOr is unlock, with skip run if the user leaves the prompt.
+func (a *App) unlockOr(then, skip func()) {
 	if a.st.Key != nil {
 		then()
 		return
@@ -395,9 +398,10 @@ func (a *App) unlock(then func()) {
 		}
 		a.fail(fmt.Errorf("passphrase_command: %v", err)) // then ask
 	}
-	a.push(&inputView{label: "Passphrase", hidden: true, done: func(p string) {
+	a.push(&inputView{label: "Passphrase", hidden: true, skip: skip, done: func(p string) {
 		k, err := crypt.Load(a.keyPath, p)
 		if err != nil {
+			a.unlockOr(then, skip) // ask again
 			a.fail(err)
 			return
 		}

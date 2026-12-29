@@ -64,8 +64,9 @@ func TestLineLines(t *testing.T) {
 	}
 }
 
-// A locked vault asks once; no still syncs the plain files.
-func TestSyncLockedAsksOnce(t *testing.T) {
+// A locked vault asks for the passphrase at once, and again if it is
+// wrong. Leaving the prompt still syncs the plain files.
+func TestSyncLockedAsksPassphrase(t *testing.T) {
 	home, repo, cfg := t.TempDir(), t.TempDir(), t.TempDir()
 	write := func(p, data string) {
 		t.Helper()
@@ -78,36 +79,33 @@ func TestSyncLockedAsksOnce(t *testing.T) {
 	vault, key := filepath.Join(cfg, "vault.age"), filepath.Join(cfg, "key.age")
 	write(vault, "sealed")
 	write(key, "sealed")
-	newApp := func() *App {
-		return &App{
-			t:       &term.Term{},
-			st:      &state.Store{M: paths.Mapper{Home: home, Repo: repo}, L: &fsx.Local{}, VaultPath: vault},
-			cfgPath: filepath.Join(cfg, "yurt.conf"),
-			keyPath: key,
-			views:   []View{&menuView{}},
+	a := &App{
+		t:       &term.Term{},
+		st:      &state.Store{M: paths.Mapper{Home: home, Repo: repo}, L: &fsx.Local{}, VaultPath: vault},
+		cfgPath: filepath.Join(cfg, "yurt.conf"),
+		keyPath: key,
+		views:   []View{&menuView{}},
+	}
+	a.sync()
+	asks := func() {
+		t.Helper()
+		if in, ok := a.top().(*inputView); !ok || in.label != "Passphrase" || len(a.views) != 2 {
+			t.Fatalf("want the passphrase prompt, got %#v", a.top())
 		}
 	}
-
-	a := newApp()
-	a.sync()
-	if c, ok := a.top().(*confirmView); !ok || !strings.Contains(strings.Join(c.lines, " "), "Unlock? [Y/n]") {
-		t.Fatalf("want one unlock question, got %#v", a.top())
+	asks()
+	typeKeys(a, "x", "enter")
+	if asks(); !a.msgErr {
+		t.Fatal("a wrong passphrase was not reported")
 	}
-	typeKeys(a, "n", "enter")
+	typeKeys(a, "esc", "enter")
 	v, ok := a.top().(*diffView)
 	if !ok || v.e.Rel != "bashrc.dot" {
-		t.Fatalf("want the plain file reviewed after no, got %#v", a.top())
+		t.Fatalf("want the plain file reviewed after esc, got %#v", a.top())
 	}
 	typeKeys(a, "n", "esc")
 	if a.msg != "synced 0, skipped 1 locked" {
 		t.Fatalf("summary = %q", a.msg)
-	}
-
-	a = newApp()
-	a.sync()
-	a.top().Key(a, "enter")
-	if in, ok := a.top().(*inputView); !ok || in.label != "Passphrase" {
-		t.Fatalf("enter should unlock, got %#v", a.top())
 	}
 }
 
@@ -181,10 +179,6 @@ func TestMissingEncryptedRestore(t *testing.T) {
 	}
 	a.st.Key = nil
 	a.sync()
-	if _, ok := a.top().(*confirmView); !ok {
-		t.Fatalf("expected unlock prompt, got %T", a.top())
-	}
-	a.top().Key(a, "enter")
 	typeKeys(a, "p", "w", "enter", "enter")
 	v, ok := a.top().(*diffView)
 	if !ok || v.e.Status != state.Missing {
@@ -206,7 +200,6 @@ func TestSyncMissingOriginalKey(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.sync()
-	a.top().Key(a, "enter")
 	if !a.msgErr || !strings.Contains(a.msg, "original key") || len(a.views) != 1 {
 		t.Fatalf("expected restore instructions, got %q", a.msg)
 	}

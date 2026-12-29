@@ -188,7 +188,7 @@ git clone URL "${XDG_DATA_HOME:-$HOME/.local/share}/yurt"
    before the move. For [templates](#templates), check the computer name
    before restoring files.
 2. Run `yurt`. If you use [profiles](#profiles), select them **before**
-   opening **Sync**. Unlock encrypted files when prompted.
+   opening **Sync**. Enter your passphrase when asked.
    Highlight a missing file and press `R` to restore every missing file
    in this review. Check the list for skips or failures.
 3. Review files that already exist. For example, if the new computer
@@ -399,8 +399,8 @@ configuration directory. Check for an existing key before copying.
 Creating a new key with the same passphrase won't unlock old files.
 
 On the **Encryption** screen, press `u` to unlock, `L` to lock or `p` to
-change the passphrase on this copy of the key. At the unlock prompt
-during **Sync**, press `n` to skip locked files for this review.
+change the passphrase on this copy of the key. **Sync** asks for
+the passphrase if files are locked. Press Esc to skip them for this review.
 
 ### Moving a vault
 
