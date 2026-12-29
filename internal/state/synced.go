@@ -3,7 +3,6 @@ package state
 import (
 	"bufio"
 	"bytes"
-	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -38,17 +37,12 @@ type synced struct {
 	profiles    string // active names when the local copy was last synchronized
 }
 
-// syncedPath is the record file. Like template copies, it names the
-// computer and template mode, since both change this computer's text.
+// syncedPath is the record file. See variant.
 func (s *Store) syncedPath() string {
 	if s.SyncedDir == "" {
 		return ""
 	}
-	name := s.Computer
-	if name == "" {
-		name = "_"
-	}
-	return filepath.Join(s.SyncedDir, name+"."+s.Template)
+	return filepath.Join(s.SyncedDir, s.variant())
 }
 
 // syncedKey names a file in the record without its path in clear.
@@ -310,7 +304,7 @@ func (s *Store) isGit() bool {
 }
 
 func (s *Store) git(args ...string) ([]byte, error) {
-	cmd := exec.CommandContext(context.Background(), "git", append([]string{"-C", s.M.Repo}, args...)...)
+	cmd := exec.Command("git", append([]string{"-C", s.M.Repo}, args...)...)
 	cmd.Env = append(os.Environ(), "GIT_NO_LAZY_FETCH=1", "GIT_LITERAL_PATHSPECS=1")
 	return cmd.Output()
 }

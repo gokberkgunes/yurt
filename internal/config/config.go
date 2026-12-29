@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -72,6 +73,16 @@ func Load(path string) (Config, error) {
 		"hints": &c.Hints, "show_added": &c.ShowAdded,
 		"show_ignored": &c.ShowIgnored, "show_dotfiles": &c.ShowDotfiles,
 	}
+	words := map[string]struct {
+		to      *string
+		allowed []string
+	}{
+		"mtime_from":      {&c.MtimeFrom, []string{"repo", "local", "none"}},
+		"diff_mode":       {&c.DiffMode, []string{"line", "word"}},
+		"template_mode":   {&c.TemplateMode, []string{"block", "line", "both"}},
+		"template_copies": {&c.TemplateCopies, []string{"local", "cache", "disabled"}},
+		"search_mode":     {&c.SearchMode, []string{"filter", "search"}},
+	}
 	for sc.Scan() {
 		n++
 		line := strings.TrimSpace(sc.Text())
@@ -112,6 +123,13 @@ func Load(path string) (Config, error) {
 			*b = v == "true"
 			continue
 		}
+		if w, ok := words[k]; ok {
+			if !slices.Contains(w.allowed, v) {
+				return c, bad(k)
+			}
+			*w.to = v
+			continue
+		}
 		switch k {
 		case "trust_mtime_over_mb":
 			mb, err := strconv.Atoi(v)
@@ -137,33 +155,8 @@ func Load(path string) (Config, error) {
 			if c.Computer != "" && !ValidName(c.Computer) {
 				return c, bad(k)
 			}
-		case "mtime_from":
-			if v != "repo" && v != "local" && v != "none" {
-				return c, bad(k)
-			}
-			c.MtimeFrom = v
-		case "diff_mode":
-			if v != "line" && v != "word" {
-				return c, bad(k)
-			}
-			c.DiffMode = v
-		case "template_mode":
-			if v != "block" && v != "line" && v != "both" {
-				return c, bad(k)
-			}
-			c.TemplateMode = v
-		case "template_copies":
-			if v != "local" && v != "cache" && v != "disabled" {
-				return c, bad(k)
-			}
-			c.TemplateCopies = v
 		case "passphrase_command":
 			c.PassphraseCommand = v
-		case "search_mode":
-			if v != "filter" && v != "search" {
-				return c, bad(k)
-			}
-			c.SearchMode = v
 		default:
 			return c, bad(k)
 		}
@@ -211,10 +204,7 @@ func HostName(host string) string {
 // section, which is always last. A missing file is made.
 func SetIgnore(path, pattern string, on bool) error {
 	data, err := os.ReadFile(path)
-	if errors.Is(err, fs.ErrNotExist) {
-		err = nil
-	}
-	if err != nil {
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
 	var out []string
@@ -239,11 +229,4 @@ func SetIgnore(path, pattern string, on bool) error {
 }
 
 // HasIgnore reports whether the exact pattern is in the list.
-func (c Config) HasIgnore(pattern string) bool {
-	for _, p := range c.Ignore {
-		if p == pattern {
-			return true
-		}
-	}
-	return false
-}
+func (c Config) HasIgnore(pattern string) bool { return slices.Contains(c.Ignore, pattern) }

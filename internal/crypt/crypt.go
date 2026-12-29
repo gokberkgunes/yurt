@@ -131,7 +131,5 @@ func (k *Key) Fingerprint(data []byte) [32]byte {
 	secret := sha256.Sum256([]byte("yurt fingerprint\x00" + k.id.String()))
 	mac := hmac.New(sha256.New, secret[:])
 	mac.Write(data)
-	var out [32]byte
-	copy(out[:], mac.Sum(nil))
-	return out
+	return [32]byte(mac.Sum(nil))
 }

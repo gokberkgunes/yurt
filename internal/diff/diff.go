@@ -4,6 +4,7 @@ package diff
 import (
 	"bytes"
 	"fmt"
+	"slices"
 	"strings"
 	"unicode"
 )
@@ -27,15 +28,10 @@ type Piece struct {
 // Row is one output line.
 type Row []Piece
 
-type op struct {
-	kind Kind
-	text string
-}
-
 const maxD = 3000
 
 // myers diffs a (repo) against b (local). It returns nil if too different.
-func myers(a, b []string) []op {
+func myers(a, b []string) []Piece {
 	n, m := len(a), len(b)
 	max := n + m
 	off := max + 1
@@ -67,9 +63,9 @@ func myers(a, b []string) []op {
 	return nil
 }
 
-func back(trace [][]int, a, b []string) []op {
+func back(trace [][]int, a, b []string) []Piece {
 	x, y := len(a), len(b)
-	var ops []op
+	var ops []Piece
 	for d := len(trace) - 1; d >= 0; d-- {
 		v := trace[d]
 		at := func(k int) int { return v[k+d+1] }
@@ -83,23 +79,21 @@ func back(trace [][]int, a, b []string) []op {
 		px := at(pk)
 		py := px - pk
 		for x > px && y > py {
-			ops = append(ops, op{Eq, a[x-1]})
+			ops = append(ops, Piece{a[x-1], Eq})
 			x--
 			y--
 		}
 		if d > 0 {
 			if x == px {
-				ops = append(ops, op{Local, b[y-1]})
+				ops = append(ops, Piece{b[y-1], Local})
 				y--
 			} else {
-				ops = append(ops, op{Repo, a[x-1]})
+				ops = append(ops, Piece{a[x-1], Repo})
 				x--
 			}
 		}
 	}
-	for i, j := 0, len(ops)-1; i < j; i, j = i+1, j-1 {
-		ops[i], ops[j] = ops[j], ops[i]
-	}
+	slices.Reverse(ops)
 	return ops
 }
 
@@ -171,39 +165,29 @@ func Lines(repo, local string) []Line {
 	return walk(repo, local, sides)
 }
 
-// lineOps diffs a (repo) against b (local). Too different: all of a
-// goes, all of b comes.
-func lineOps(a, b []string) []op {
+// Ops diffs lines a (repo) against b (local): each line is Eq, Repo
+// (only in a) or Local (only in b). Too different: all of a goes, all of
+// b comes.
+func Ops(a, b []string) []Piece {
 	ops := myers(a, b)
 	if ops == nil {
 		for _, l := range a {
-			ops = append(ops, op{Repo, l})
+			ops = append(ops, Piece{l, Repo})
 		}
 		for _, l := range b {
-			ops = append(ops, op{Local, l})
+			ops = append(ops, Piece{l, Local})
 		}
 	}
 	return ops
 }
 
-// Ops diffs lines a (repo) against b (local): each line is Eq, Repo
-// (only in a) or Local (only in b).
-func Ops(a, b []string) []Piece {
-	ops := lineOps(a, b)
-	out := make([]Piece, len(ops))
-	for i, o := range ops {
-		out[i] = Piece{o.text, o.kind}
-	}
-	return out
-}
-
 // walk diffs lines, then renders the word changes in each changed block.
-func walk(repo, local string, render func([]op) []Line) []Line {
-	ops := lineOps(lines(repo), lines(local))
+func walk(repo, local string, render func([]Piece) []Line) []Line {
+	ops := Ops(lines(repo), lines(local))
 	// Which ops to show.
 	show := make([]bool, len(ops))
 	for i, o := range ops {
-		if o.kind != Eq {
+		if o.Kind != Eq {
 			for j := max(0, i-context); j <= min(len(ops)-1, i+context); j++ {
 				show[j] = true
 			}
@@ -219,18 +203,18 @@ func walk(repo, local string, render func([]op) []Line) []Line {
 			rows = append(rows, Line{Gap, Row{{fmt.Sprintf("@@ %d unchanged lines @@", n), Gap}}})
 			continue
 		}
-		if ops[i].kind == Eq {
-			rows = append(rows, Line{Eq, Row{{ops[i].text, Eq}}})
+		if ops[i].Kind == Eq {
+			rows = append(rows, Line{Eq, Row{{ops[i].Text, Eq}}})
 			i++
 			continue
 		}
 		// A block of changed lines.
 		var del, ins []string
-		for i < len(ops) && ops[i].kind != Eq {
-			if ops[i].kind == Repo {
-				del = append(del, ops[i].text)
+		for i < len(ops) && ops[i].Kind != Eq {
+			if ops[i].Kind == Repo {
+				del = append(del, ops[i].Text)
 			} else {
-				ins = append(ins, ops[i].text)
+				ins = append(ins, ops[i].Text)
 			}
 			i++
 		}
@@ -240,7 +224,7 @@ func walk(repo, local string, render func([]op) []Line) []Line {
 }
 
 // changedLines aligns words in a changed block and falls back to whole lines.
-func changedLines(del, ins []string, render func([]op) []Line) []Line {
+func changedLines(del, ins []string, render func([]Piece) []Line) []Line {
 	if len(del) > 0 && len(ins) > 0 {
 		ops := myers(words(strings.Join(del, "\n")), words(strings.Join(ins, "\n")))
 		if ops != nil {
@@ -259,14 +243,14 @@ func changedLines(del, ins []string, render func([]op) []Line) []Line {
 
 // sides makes the old lines, then the new ones, each with its changed
 // words marked.
-func sides(ops []op) []Line {
+func sides(ops []Piece) []Line {
 	side := func(k Kind) []Line {
 		out := []Line{{k, nil}}
 		for _, o := range ops {
-			if o.kind != Eq && o.kind != k {
+			if o.Kind != Eq && o.Kind != k {
 				continue
 			}
-			if o.text == "\n" {
+			if o.Text == "\n" {
 				out = append(out, Line{k, nil})
 			} else {
 				cur := &out[len(out)-1].Row
@@ -279,12 +263,12 @@ func sides(ops []op) []Line {
 }
 
 // mixed puts removed and added words on the same lines.
-func mixed(ops []op) []Line {
+func mixed(ops []Piece) []Line {
 	var rows []Line
 	var cur Row
 	for _, o := range ops {
-		if o.text == "\n" {
-			if o.kind == Eq || len(cur) > 0 {
+		if o.Text == "\n" {
+			if o.Kind == Eq || len(cur) > 0 {
 				rows = append(rows, Line{Eq, cur})
 				cur = nil
 			}
@@ -298,42 +282,42 @@ func mixed(ops []op) []Line {
 	return rows
 }
 
-func appendPiece(row Row, o op) Row {
-	if n := len(row); n > 0 && row[n-1].Kind == o.kind {
-		row[n-1].Text += o.text
+func appendPiece(row Row, o Piece) Row {
+	if n := len(row); n > 0 && row[n-1].Kind == o.Kind {
+		row[n-1].Text += o.Text
 		return row
 	}
-	return append(row, Piece{o.text, o.kind})
+	return append(row, o)
 }
 
 // compact joins changes split by equal text that could sit on either side
 // of them, as git does: in ".local/etc/ssh" against ".config/ssh", the "/"
 // kept may be either one, so "local/etc" goes as one piece. Each stretch
 // of changes then shows removed text before added text.
-func compact(ops []op) []op {
+func compact(ops []Piece) []Piece {
 	var a, b []string
 	var da, db []bool
 	for _, o := range ops {
-		if o.kind != Local {
-			a, da = append(a, o.text), append(da, o.kind == Repo)
+		if o.Kind != Local {
+			a, da = append(a, o.Text), append(da, o.Kind == Repo)
 		}
-		if o.kind != Repo {
-			b, db = append(b, o.text), append(db, o.kind == Local)
+		if o.Kind != Repo {
+			b, db = append(b, o.Text), append(db, o.Kind == Local)
 		}
 	}
 	slide(a, da)
 	slide(b, db)
-	var out []op
+	var out []Piece
 	i, j := 0, 0
 	for i < len(a) || j < len(b) {
 		for ; i < len(a) && da[i]; i++ {
-			out = append(out, op{Repo, a[i]})
+			out = append(out, Piece{a[i], Repo})
 		}
 		for ; j < len(b) && db[j]; j++ {
-			out = append(out, op{Local, b[j]})
+			out = append(out, Piece{b[j], Local})
 		}
 		if i < len(a) && j < len(b) {
-			out = append(out, op{Eq, a[i]})
+			out = append(out, Piece{a[i], Eq})
 			i++
 			j++
 		}

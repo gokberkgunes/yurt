@@ -4,13 +4,13 @@ package state
 
 import (
 	"bytes"
+	"cmp"
 	"errors"
 	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
-	"sort"
 	"strings"
 	"time"
 
@@ -173,7 +173,7 @@ func (s *Store) Scan(full bool) ([]Entry, error) {
 	} else {
 		out = append(out, s.vaultEntries(full)...)
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Local < out[j].Local })
+	slices.SortFunc(out, func(a, b Entry) int { return cmp.Compare(a.Local, b.Local) })
 	return out, errors.Join(err, verr)
 }
 
@@ -306,16 +306,12 @@ func (s *Store) matchTimes(e *Entry) {
 	}
 }
 
-// copyPath is where this computer's version of a template is kept. The
-// folder names the computer and template mode, so a change of either
-// never uses an old copy.
-func (s *Store) copyPath(rel string) string {
-	name := s.Computer
-	if name == "" {
-		name = "_"
-	}
-	return filepath.Join(s.CopyDir, name+"."+s.Template, rel)
-}
+// variant names the computer and template mode. Both change this
+// computer's text, so what is kept of it goes under this name.
+func (s *Store) variant() string { return cmp.Or(s.Computer, "_") + "." + s.Template }
+
+// copyPath is where this computer's version of a template is kept.
+func (s *Store) copyPath(rel string) string { return filepath.Join(s.CopyDir, s.variant(), rel) }
 
 // copySize is the size of this computer's version of a template, if a
 // copy of it is kept and is as new as the repo file. -1 if not.
@@ -343,7 +339,7 @@ func (s *Store) keepCopy(e Entry, raw, repo []byte) {
 		os.Remove(p)
 		return
 	}
-	if st, err := os.Stat(p); err == nil && st.ModTime().Equal(e.RepoMod) && st.Size() == int64(len(repo)) {
+	if s.copySize(e) == int64(len(repo)) {
 		return
 	}
 	_ = fsx.WriteAtomic(p, repo, fsx.AtomicWriteOptions{MTime: e.RepoMod, CreateParents: true})
@@ -376,7 +372,7 @@ func (s *Store) rawRepo(e Entry) ([]byte, error) {
 		return b, err
 	}
 	if s.Key == nil {
-		return nil, errors.New("locked")
+		return nil, errLocked
 	}
 	return s.Key.Decrypt(b)
 }
@@ -394,7 +390,7 @@ func (s *Store) writeRepo(rel string, plain []byte, enc bool, mode fs.FileMode, 
 	data := plain
 	if enc {
 		if s.Key == nil {
-			return errors.New("locked")
+			return errLocked
 		}
 		var err error
 		if data, err = s.Key.Encrypt(plain); err != nil {
@@ -830,6 +826,6 @@ func (s *Store) Candidates(entries []Entry) []string {
 			}
 		}
 	}
-	sort.Strings(out)
+	slices.Sort(out)
 	return out
 }

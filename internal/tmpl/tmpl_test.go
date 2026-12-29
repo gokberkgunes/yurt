@@ -3,6 +3,7 @@ package tmpl
 import (
 	"math/rand"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -181,7 +182,7 @@ func TestFoldRandom(t *testing.T) {
 				if l.kind == inside {
 					names = f.lines[l.alt].names
 				}
-				if l.show && has(names, "desk") {
+				if l.show && slices.Contains(names, "desk") {
 					o = append(o, l.body)
 				}
 			}

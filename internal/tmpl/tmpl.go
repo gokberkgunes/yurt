@@ -12,6 +12,7 @@ package tmpl
 import (
 	"bytes"
 	"errors"
+	"slices"
 	"strings"
 
 	"yurt/internal/config"
@@ -151,15 +152,6 @@ func tagParts(t string) (body, tag string, names []string, ok bool) {
 	return t[:j] + cr, t[j:], names, true
 }
 
-func has(ns []string, n string) bool {
-	for _, x := range ns {
-		if x == n {
-			return true
-		}
-	}
-	return false
-}
-
 func parse(src, computer, mode string, profiles ...string) file {
 	var f file
 	ls, nl := split(src)
@@ -199,11 +191,11 @@ func parse(src, computer, mode string, profiles ...string) file {
 	// Include each matching section once, in file order. The wildcard is
 	// a fallback for the whole choice, including consecutive line tags.
 	matches := func(names []string) bool {
-		if computer != "" && has(names, computer) {
+		if computer != "" && slices.Contains(names, computer) {
 			return true
 		}
 		for _, profile := range profiles {
-			if has(names, "@"+profile) {
+			if slices.Contains(names, "@"+profile) {
 				return true
 			}
 		}
@@ -219,7 +211,7 @@ func parse(src, computer, mode string, profiles ...string) file {
 		if named[g] {
 			return matches(names)
 		}
-		return has(names, "*")
+		return slices.Contains(names, "*")
 	}
 	for i := range f.lines {
 		l := &f.lines[i]

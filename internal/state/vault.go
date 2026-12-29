@@ -7,9 +7,10 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
-	"sort"
+	"slices"
 	"strings"
 	"time"
 
@@ -125,14 +126,9 @@ func (s *Store) saveVault() error {
 	if s.vault == nil {
 		return errLocked
 	}
-	var names []string
-	for n := range s.vault {
-		names = append(names, n)
-	}
-	sort.Strings(names)
 	var buf bytes.Buffer
 	tw := tar.NewWriter(&buf)
-	for _, n := range names {
+	for _, n := range slices.Sorted(maps.Keys(s.vault)) {
 		f := s.vault[n]
 		h := &tar.Header{Name: s.vaultName(n), Mode: int64(f.mode), ModTime: f.mtime, Size: int64(len(f.data)),
 			Typeflag: tar.TypeReg, Format: tar.FormatPAX} // PAX keeps exact times
@@ -191,11 +187,6 @@ func (s *Store) vaultEntries(full bool) []Entry {
 		out = append(out, e)
 	}
 	return out
-}
-
-// AddVault puts a local file, or every file under a folder, in the vault.
-func (s *Store) AddVault(local string, managed map[string]Entry) (int, error) {
-	return s.ApplyAdd(s.PlanAdd([]string{local}, managed), AddToVault, managed)
 }
 
 func (s *Store) finishVaultAdd(added []string, err error) (int, error) {

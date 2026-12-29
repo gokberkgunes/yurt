@@ -61,11 +61,11 @@ func TestMyersRandom(t *testing.T) {
 	ops := myers(a, b)
 	var ra, rb []string
 	for _, o := range ops {
-		if o.kind != Local {
-			ra = append(ra, o.text)
+		if o.Kind != Local {
+			ra = append(ra, o.Text)
 		}
-		if o.kind != Repo {
-			rb = append(rb, o.text)
+		if o.Kind != Repo {
+			rb = append(rb, o.Text)
 		}
 	}
 	if strings.Join(ra, " ") != strings.Join(a, " ") || strings.Join(rb, " ") != strings.Join(b, " ") {
@@ -73,7 +73,7 @@ func TestMyersRandom(t *testing.T) {
 	}
 	eq := 0
 	for _, o := range ops {
-		if o.kind == Eq {
+		if o.Kind == Eq {
 			eq++
 		}
 	}

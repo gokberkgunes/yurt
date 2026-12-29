@@ -602,3 +602,8 @@ func TestUnreadableVaultIsBroken(t *testing.T) {
 		t.Fatalf("bad vault should not prompt for unlock again: %v %v", es, err)
 	}
 }
+
+// AddVault puts a local file, or every file under a folder, in the vault.
+func (s *Store) AddVault(local string, managed map[string]Entry) (int, error) {
+	return s.ApplyAdd(s.PlanAdd([]string{local}, managed), AddToVault, managed)
+}
