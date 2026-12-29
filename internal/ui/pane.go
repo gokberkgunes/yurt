@@ -54,10 +54,10 @@ type preview struct {
 }
 
 // draw shows a file in w by h cells. of tells the files of a list apart.
-func (p *preview) draw(a *App, of string, it syncItem, w, h int) []term.Line {
+func (p *preview) draw(a *App, of string, it syncItem, git gitStatus, w, h int) []term.Line {
 	if shown := fmt.Sprint(of, it.done, a.gen, w); shown != p.shown {
 		p.shown = shown
-		p.head, p.body = entryPreview(a, it, w)
+		p.head, p.body = entryPreview(a, it, git, w)
 	}
 	return p.rows(of, p.head, p.body, h)
 }

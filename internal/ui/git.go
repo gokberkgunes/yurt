@@ -313,6 +313,7 @@ func (a *App) finishGitFetch() {
 func (a *App) refreshGit() {
 	if a.gitFetch == nil {
 		a.gitStatus, a.gitErr = gitCheckout(a.st.M.Repo).status()
+		a.labelNewer()
 	}
 }
 

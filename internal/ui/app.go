@@ -334,6 +334,7 @@ func (a *App) scan(full bool) {
 	a.gen++
 	e, err := a.st.Scan(full)
 	a.entries = e
+	a.labelNewer()
 	a.byPath = map[string]state.Entry{}
 	for _, x := range e {
 		a.byPath[x.Local] = x

@@ -41,6 +41,7 @@ type syncRun struct {
 	rows     []syncRow
 	c        cursor       // on rows
 	marks    map[int]bool // selected items
+	git      gitStatus    // the checkout when the files were scanned
 
 	preview // the right side
 }
@@ -97,7 +98,7 @@ func (r *syncRun) Hints(a *App) []string {
 
 // openDiff shows the diff of the file under the cursor.
 func (r *syncRun) openDiff(a *App) {
-	v := a.diffOf(r.items[r.row().item])
+	v := a.diffOf(r.items[r.row().item], r.git)
 	v.sync = r
 	a.push(v)
 }
@@ -223,7 +224,7 @@ func (r *syncRun) Draw(a *App, w, h int) []term.Line {
 		}
 		right = r.pane.rows(fmt.Sprint("folder", row.group), nil, right, rows)
 	} else {
-		right = r.draw(a, fmt.Sprint(row.item), r.items[row.item], w-3-lw, rows)
+		right = r.draw(a, fmt.Sprint(row.item), r.items[row.item], r.git, w-3-lw, rows)
 	}
 	return frame(a, w, h, "sync", left, right)
 }

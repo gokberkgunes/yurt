@@ -243,6 +243,9 @@ belong to the repository copy.
 The colors tell you which side a line comes from, even when the
 repository has the newer version.
 The dates of both copies stay at the top while you scroll.
+For a file received through Git, whose own time is that of the pull,
+Yurt shows the commit time, marked
+.BR committed .
 Yurt highlights changed words and summarizes unchanged lines between edits.
 .SS Choosing a version
 .TP
@@ -354,7 +357,7 @@ there to continue without the locked files.
 Yurt could not compare the file. Check the reported path and error
 for a broken link, invalid name, read failure or decryption problem.
 .PP
-Without a sync record, Yurt compares modification times.
+Without a sync record, Yurt compares the dates it shows over the diff.
 .B local newer
 and
 .B repo newer

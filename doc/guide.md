@@ -41,7 +41,9 @@ The bottom line normally shows useful keys for the current screen.
 
 In the diff, green `+` lines are local and red `-` lines come from the
 repository. The colors identify the source, even if the repository is newer.
-The dates of both copies stay at the top while you scroll.
+The dates of both copies stay at the top while you scroll. A file that came
+with a Git pull shows when it was committed, marked `committed`, since its
+own time is only that of the pull.
 
 ![A Git configuration diff with two new lines in the local file](screenshot-diff.png)
 

@@ -30,9 +30,9 @@ type diffView struct {
 }
 
 // diffOf compares the two sides, of a settled file as they were before.
-func (a *App) diffOf(it syncItem) *diffView {
+func (a *App) diffOf(it syncItem, git gitStatus) *diffView {
 	e := it.e
-	v := &diffView{e: e, head: a.dates(e)}
+	v := &diffView{e: e, head: a.dates(e, git)}
 	if it.done != "" && it.done != skipped {
 		v.head = append([]term.Line{term.Text(" "+it.done+". choose again to change it", sDim)}, v.head...)
 	}
@@ -330,7 +330,7 @@ func (a *App) reviewSync() {
 			items = append(items, syncItem{e: e})
 		}
 	}
-	run := &syncRun{profiles: a.st.Profiles, items: items, locked: locked}
+	run := &syncRun{git: a.gitStatus, profiles: a.st.Profiles, items: items, locked: locked}
 	skip := func() { run.start(a) }
 	switch {
 	case locked == 0 || a.st.Key != nil:

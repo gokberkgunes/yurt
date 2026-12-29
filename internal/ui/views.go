@@ -362,7 +362,7 @@ func (v *listView) Draw(a *App, w, h int) []term.Line {
 		right = encPreview(a, files, v.c.Index)
 	} else if len(files) > 0 {
 		e := files[v.c.Index]
-		right = v.draw(a, e.Local, syncItem{e: e}, w-3-leftWidth(w), rows)
+		right = v.draw(a, e.Local, syncItem{e: e}, a.gitStatus, w-3-leftWidth(w), rows)
 	}
 	if len(files) == 0 {
 		left = []term.Line{term.Text(empty, sDim)}
@@ -372,17 +372,17 @@ func (v *listView) Draw(a *App, w, h int) []term.Line {
 
 // entryPreview is the diff of a changed file, or the file itself. head,
 // with the dates, stays on top.
-func entryPreview(a *App, it syncItem, w int) (head, body []term.Line) {
+func entryPreview(a *App, it syncItem, git gitStatus, w int) (head, body []term.Line) {
 	switch it.e.Status {
 	case state.Missing:
-		return a.diffOf(it).head, nil
+		return a.diffOf(it, git).head, nil
 	case state.Locked:
-		return a.dates(it.e), []term.Line{term.Text(" locked", sMagenta)}
+		return a.dates(it.e, git), []term.Line{term.Text(" locked", sMagenta)}
 	}
 	if _, ok := diffable[it.e.Status]; !ok {
 		return nil, filePreview(it.e.Local, 1<<30) // it reads only the start
 	}
-	v := a.diffOf(it)
+	v := a.diffOf(it, git)
 	return v.head, v.indented(w)
 }
 
@@ -416,7 +416,7 @@ var diffable = map[state.Status]struct{}{
 
 func (a *App) openDiff(e state.Entry) {
 	if _, ok := diffable[e.Status]; ok {
-		a.push(a.diffOf(syncItem{e: e}))
+		a.push(a.diffOf(syncItem{e: e}, a.gitStatus))
 	}
 }
 

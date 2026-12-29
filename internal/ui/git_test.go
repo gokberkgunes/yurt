@@ -236,6 +236,49 @@ func TestGitDiagnosticSurvivesWrapping(t *testing.T) {
 	}
 }
 
+// Git dates a pulled file by the pull. The commit time is the true one,
+// but not for a file changed since and not committed.
+func TestRepoDate(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git is unavailable")
+	}
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+	t.Setenv("GIT_COMMITTER_DATE", "2020-01-02T03:04:05Z")
+	repo := t.TempDir()
+	for _, args := range [][]string{{"init", "-b", "main"}, {"add", "."}, {"commit", "-m", "x"}} {
+		if args[0] == "add" {
+			if err := os.WriteFile(filepath.Join(repo, "file"), []byte("x"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		cmd := exec.Command("git", append([]string{"-C", repo, "-c", "user.name=T", "-c", "user.email=t@example.invalid"}, args...)...)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("%v: %s", err, out)
+		}
+	}
+	a := &App{st: &state.Store{M: paths.Mapper{Repo: repo}}}
+	now := time.Now()
+	e := state.Entry{Rel: "file", RepoMod: now}
+	git := gitStatus{head: "HEAD", upstream: "origin/main"}
+	if got, committed := a.repoDate(e, git); !committed || got.UTC().Year() != 2020 {
+		t.Errorf("a pulled file is dated %v", got)
+	}
+	e.Status, e.LocalMod = state.RepoNewer, now.Add(-time.Hour)
+	a.entries, a.gitStatus = []state.Entry{e}, git
+	if a.labelNewer(); a.entries[0].Status != state.LocalNewer {
+		t.Error("the label disagrees with the dates")
+	}
+	git.changes = []string{" M file"}
+	if got, committed := a.repoDate(e, git); committed || !got.Equal(now) {
+		t.Errorf("an uncommitted file is dated %v", got)
+	}
+	git.changes, e.RepoMod = nil, time.Date(2019, 1, 1, 0, 0, 0, 0, time.UTC)
+	if got, _ := a.repoDate(e, git); !got.Equal(e.RepoMod) {
+		t.Errorf("a file edited before its commit is dated %v", got)
+	}
+}
+
 // Finishing a sync commits what changed, new files too, and pushes it.
 func TestSyncCommitsAndPushes(t *testing.T) {
 	if _, err := exec.LookPath("git"); err != nil {
